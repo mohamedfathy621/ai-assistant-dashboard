@@ -20,6 +20,7 @@ find_package(wxWidgets CONFIG REQUIRED COMPONENTS aui core base)
 
 add_library(dashboard_ui STATIC
     src/ui/FolderTree.cpp
+    src/ui/InstructionsEditor.cpp
     src/ui/MainFrame.cpp
     src/ui/ProjectPage.cpp)
 target_link_libraries(dashboard_ui PUBLIC dashboard_core wx::aui wx::core wx::base)

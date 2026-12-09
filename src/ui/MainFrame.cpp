@@ -1,6 +1,7 @@
 #include "ui/MainFrame.h"
 
 #include "core/Session.h"
+#include "ui/InstructionsEditor.h"
 #include "ui/ProjectPage.h"
 
 #include <wx/aui/tabart.h>
@@ -14,7 +15,7 @@
 namespace fs = std::filesystem;
 
 namespace {
-enum { ID_CLOSE_TAB = wxID_HIGHEST + 1 };
+enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE };
 }
 
 MainFrame::MainFrame(fs::path sessionFile)
@@ -56,6 +57,10 @@ MainFrame::MainFrame(fs::path sessionFile)
     content->SetSizer(sizer);
 
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent &event) {
+        if (!GetPage(event.GetSelection())->GetEditor()->ConfirmLeave())
+            event.Veto();
+    });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSED, [this](wxAuiNotebookEvent &) { OnTabClosed(); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent &event) {
         event.Skip();
@@ -74,6 +79,10 @@ void MainFrame::CreateMenus()
 {
     auto *file = new wxMenu;
     file->Append(wxID_OPEN, "&Open Folders...\tCtrl+O");
+    file->AppendSeparator();
+    file->Append(ID_LOAD_FILE, "&Load Instructions from File...\tCtrl+L");
+    file->Append(wxID_SAVE, "&Save Instructions\tCtrl+S");
+    file->AppendSeparator();
     file->Append(ID_CLOSE_TAB, "&Close Tab\tCtrl+W");
     file->AppendSeparator();
     file->Append(wxID_EXIT, "E&xit");
@@ -83,10 +92,17 @@ void MainFrame::CreateMenus()
     SetMenuBar(bar);
 
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->ChooseFile(); }, ID_LOAD_FILE);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->Save(); }, wxID_SAVE);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { CloseCurrentTab(); }, ID_CLOSE_TAB);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
-    Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(GetCurrentPage() != nullptr); },
-         ID_CLOSE_TAB);
+    const auto needsTab = [this](wxUpdateUIEvent &event) { event.Enable(GetCurrentPage() != nullptr); };
+    Bind(wxEVT_UPDATE_UI, needsTab, ID_CLOSE_TAB);
+    Bind(wxEVT_UPDATE_UI, needsTab, ID_LOAD_FILE);
+    Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) {
+        const auto *page = GetCurrentPage();
+        event.Enable(page && page->GetEditor()->IsModified());
+    }, wxID_SAVE);
 }
 
 ProjectPage *MainFrame::GetPage(std::size_t index) const
@@ -102,7 +118,11 @@ ProjectPage *MainFrame::GetCurrentPage() const
 
 void MainFrame::ChooseFolders()
 {
-    wxDirDialog dialog(this, "Choose one or more project folders", "",
+    // Start next to the current project: related projects are usually there.
+    wxString start;
+    if (const auto *page = GetCurrentPage())
+        start = page->GetProject().root().parent_path().wstring();
+    wxDirDialog dialog(this, "Choose one or more project folders", start,
                        wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST | wxDD_MULTIPLE);
     if (dialog.ShowModal() != wxID_OK)
         return;
@@ -142,9 +162,13 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
         }
 
         core::Project project(folder);
-        const wxString name = project.name();
         const wxString path = project.root().wstring();
-        m_tabs->AddPage(new ProjectPage(m_tabs, std::move(project)), name, true);
+        auto *page = new ProjectPage(m_tabs, std::move(project), [this](ProjectPage *changed) {
+            const int position = m_tabs->GetPageIndex(changed);
+            if (position != wxNOT_FOUND)
+                m_tabs->SetPageText(position, changed->GetTitle());
+        });
+        m_tabs->AddPage(page, page->GetTitle(), true);
         m_tabs->SetPageToolTip(m_tabs->GetPageCount() - 1, path);
     }
     UpdateView();
@@ -163,7 +187,8 @@ void MainFrame::ReportMissing(const std::vector<fs::path> &missing)
 
 void MainFrame::CloseCurrentTab()
 {
-    if (!GetCurrentPage())
+    auto *page = GetCurrentPage();
+    if (!page || !page->GetEditor()->ConfirmLeave())
         return;
     m_tabs->DeletePage(m_tabs->GetSelection());
     OnTabClosed();
@@ -177,6 +202,18 @@ void MainFrame::OnTabClosed()
 
 void MainFrame::OnCloseWindow(wxCloseEvent &event)
 {
+    const int selection = m_tabs->GetSelection();
+    for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i) {
+        if (!GetPage(i)->GetEditor()->IsModified())
+            continue;
+        m_tabs->SetSelection(i); // show the text the question is about
+        if (!GetPage(i)->GetEditor()->ConfirmLeave() && event.CanVeto()) {
+            event.Veto();
+            return;
+        }
+    }
+    if (selection != wxNOT_FOUND)
+        m_tabs->SetSelection(selection);
     SaveSession();
     event.Skip();
 }
