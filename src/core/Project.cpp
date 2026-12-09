@@ -61,6 +61,18 @@ bool Project::isSameFolder(const fs::path &other) const
     return fs::equivalent(m_root, other, ec) && !ec;
 }
 
+void Project::requireFolder() const
+{
+    std::error_code ec;
+    if (!fs::is_directory(m_root, ec))
+        throw std::runtime_error("The project folder no longer exists.");
+}
+
+fs::path Project::benchmarksFile() const
+{
+    return m_root / ".ai-dashboard" / "benchmarks.json";
+}
+
 fs::path Project::instructionsFile(const Version &version) const
 {
     return m_root / ".ai-dashboard" / "instructions" / (version.toString() + ".md");
@@ -98,10 +110,7 @@ std::string Project::loadInstructions(const Version &version) const
 
 void Project::saveInstructions(const Version &version, std::string_view text) const
 {
-    // Never recreate a project folder that was moved or deleted.
-    std::error_code ec;
-    if (!fs::is_directory(m_root, ec))
-        throw std::runtime_error("The project folder no longer exists.");
+    requireFolder();
     writeTextFile(instructionsFile(version), text);
 }
 

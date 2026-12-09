@@ -24,6 +24,7 @@ struct Version {
 
 // A project folder and the data the dashboard keeps inside it:
 //   <folder>/.ai-dashboard/instructions/V-0.0.1.md
+//   <folder>/.ai-dashboard/benchmarks.json
 class Project {
 public:
     explicit Project(std::filesystem::path root);
@@ -33,6 +34,11 @@ public:
     std::wstring name() const;
     bool isSameFolder(const std::filesystem::path &other) const;
 
+    // Throws std::runtime_error if the folder was moved or deleted, so that
+    // saving never recreates it.
+    void requireFolder() const;
+
+    std::filesystem::path benchmarksFile() const;
     std::filesystem::path instructionsFile(const Version &version) const;
     // Versions that have saved instructions, oldest first.
     std::vector<Version> versions() const;

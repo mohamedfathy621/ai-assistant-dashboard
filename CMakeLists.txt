@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AiAssistantDashboard VERSION 0.0.1 LANGUAGES C CXX RC)
+project(AiAssistantDashboard VERSION 0.0.2 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,10 +10,12 @@ add_link_options(-static)
 
 # Project data and file handling. Must not depend on the UI library.
 add_library(dashboard_core STATIC
+    src/core/Benchmarks.cpp
     src/core/Project.cpp
     src/core/Session.cpp
     src/core/TextFile.cpp)
 target_include_directories(dashboard_core PUBLIC src)
+target_include_directories(dashboard_core SYSTEM PRIVATE third_party)
 target_compile_definitions(dashboard_core PUBLIC UNICODE _UNICODE NOMINMAX)
 
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS aui core base)

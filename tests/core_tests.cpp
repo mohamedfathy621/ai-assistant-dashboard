@@ -1,4 +1,5 @@
 #include "check.h"
+#include "core/Benchmarks.h"
 #include "core/Project.h"
 #include "core/Session.h"
 #include "core/TextFile.h"
@@ -126,6 +127,89 @@ void testSession(const fs::path &dir)
     CHECK(core::loadSession(file).active == 0);
 }
 
+void testChecks()
+{
+    using core::Check;
+    core::Benchmark benchmark{"Login", ""};
+    benchmark.set(Check::Merged, true);
+    benchmark.set(Check::Reviewed, true);
+    CHECK(!benchmark.reviewed && !benchmark.merged);
+    for (const Check check : {Check::Done, Check::Reviewed, Check::Merged}) {
+        CHECK(benchmark.canChange(check));
+        benchmark.set(check, true);
+        CHECK(benchmark.has(check));
+    }
+    core::BenchmarkTable table;
+    CHECK(!table.allMet());
+    table.benchmarks = {benchmark};
+    CHECK(table.allMet());
+    benchmark.set(Check::Done, false);
+    CHECK(!benchmark.reviewed && !benchmark.merged);
+    table.benchmarks.push_back(benchmark);
+    CHECK(!table.allMet());
+    CHECK(table.checksMade() == 3 && table.checksTotal() == 6);
+}
+
+void testBenchmarkFile(const fs::path &dir)
+{
+    const fs::path root = dir / "benchmarks";
+    fs::create_directories(root);
+    const Project project(root);
+    const fs::path path = project.benchmarksFile();
+
+    core::BenchmarkFile file(project);
+    CHECK(file.error().empty());
+    CHECK(file.versions().empty());
+    CHECK(fs::is_empty(root));
+
+    const core::BenchmarkTable first{true, {{kArabic, "All \"tests\" pass", true, true, true}}};
+    const core::BenchmarkTable second{false, {{"b", "", true, false, false}, {"c", "m"}}};
+    file.save({0, 0, 2}, second);
+    file.save({0, 0, 1}, first);
+    const core::BenchmarkFile reread(project);
+    CHECK((reread.versions() == std::vector<Version>{{0, 0, 1}, {0, 0, 2}}));
+    CHECK(reread.table({0, 0, 1}) == first);
+    CHECK(reread.table({0, 0, 2}) == second);
+    CHECK(core::readTextFile(path).find("\"currentVersion\": \"V-0.0.2\"") != std::string::npos);
+
+    // Changes by another program are noticed, never overwritten.
+    const std::string edited = R"({"note": "keep me", "versions": {
+        "V-0.0.1": {"done": true, "extra": 5, "benchmarks": [{"title": "x", "merged": true}]}}})";
+    writeBytes(path, edited);
+    bool changed = false;
+    try {
+        file.save({0, 0, 1}, first);
+    } catch (const core::ChangedOnDisk &) {
+        changed = true;
+    }
+    CHECK(changed);
+    CHECK(core::readTextFile(path) == edited);
+    CHECK(file.refresh());
+    CHECK(!file.refresh());
+    // Out-of-order checks, and "done" without every check, are not accepted.
+    CHECK(!file.table({0, 0, 1}).done);
+    CHECK(!file.table({0, 0, 1}).benchmarks.at(0).merged);
+    // Fields this app does not know survive a save.
+    file.save({0, 0, 1}, first);
+    CHECK(core::readTextFile(path).find("keep me") != std::string::npos);
+    CHECK(core::readTextFile(path).find("\"extra\": 5") != std::string::npos);
+
+    // A damaged file is reported and left alone, and can be repaired.
+    for (const char *bad : {"", "{", "[]", R"({"versions": []})", R"({"versions": {"one": {}}})",
+                            R"({"versions": {"V-0.0.1": {"benchmarks": [{}]}}})",
+                            R"({"versions": {"V-0.0.1": {"benchmarks": [{"title": "x", "done": "yes"}]}}})",
+                            R"({"versions": {"V-0.0.1": 5}})"}) {
+        writeBytes(path, bad);
+        CHECK(file.refresh());
+        CHECK(!file.error().empty());
+        CHECK(throws([&] { file.save({0, 0, 1}, first); }));
+        CHECK(core::readTextFile(path) == bad);
+    }
+    writeBytes(path, edited);
+    CHECK(file.refresh());
+    CHECK(file.error().empty());
+}
+
 } // namespace
 
 int main()
@@ -136,6 +220,8 @@ int main()
     testTextFiles(dir);
     testProject(dir);
     testSession(dir);
+    testChecks();
+    testBenchmarkFile(dir);
     fs::remove_all(dir);
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;
