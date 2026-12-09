@@ -21,6 +21,7 @@ target_compile_definitions(dashboard_core PUBLIC UNICODE _UNICODE NOMINMAX)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS aui core base)
 
 add_library(dashboard_ui STATIC
+    src/ui/BenchmarkPanel.cpp
     src/ui/FolderTree.cpp
     src/ui/InstructionsEditor.cpp
     src/ui/MainFrame.cpp

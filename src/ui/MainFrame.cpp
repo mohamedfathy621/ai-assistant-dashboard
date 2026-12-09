@@ -64,8 +64,16 @@ MainFrame::MainFrame(fs::path sessionFile)
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSED, [this](wxAuiNotebookEvent &) { OnTabClosed(); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent &event) {
         event.Skip();
-        if (const auto *page = GetCurrentPage())
+        if (auto *page = GetCurrentPage()) {
             SetStatusText(page->GetProject().root().wstring());
+            page->RefreshFromDisk();
+        }
+    });
+    // Coming back from another program, which may have changed the benchmarks.
+    Bind(wxEVT_ACTIVATE, [this](wxActivateEvent &event) {
+        event.Skip();
+        if (event.GetActive() && !IsBeingDeleted() && GetCurrentPage())
+            GetCurrentPage()->RefreshFromDisk();
     });
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnCloseWindow, this);
 

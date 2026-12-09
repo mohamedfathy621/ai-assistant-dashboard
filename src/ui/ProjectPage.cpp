@@ -1,26 +1,180 @@
 #include "ui/ProjectPage.h"
 
+#include "ui/BenchmarkPanel.h"
 #include "ui/FolderTree.h"
 #include "ui/InstructionsEditor.h"
 
-#include <wx/sizer.h>
 #include <wx/splitter.h>
+#include <wx/textdlg.h>
+#include <wx/wx.h>
+
+#include <algorithm>
+#include <iterator>
+#include <stdexcept>
 
 ProjectPage::ProjectPage(wxWindow *parent, core::Project project, std::function<void(ProjectPage *)> onTitleChanged)
-    : wxPanel(parent), m_project(std::move(project))
+    : wxPanel(parent), m_project(std::move(project)), m_file(m_project), m_onTitleChanged(std::move(onTitleChanged))
 {
     auto *splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
     splitter->SetMinimumPaneSize(FromDIP(120));
     auto *tree = new FolderTree(splitter, m_project.root(), m_project.name());
-    m_editor = new InstructionsEditor(splitter, m_project, [this, onTitleChanged] { onTitleChanged(this); });
-    splitter->SplitVertically(tree, m_editor, FromDIP(280));
+    splitter->SplitVertically(tree, CreateVersionPane(splitter), FromDIP(240));
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(splitter, wxSizerFlags(1).Expand());
     SetSizer(sizer);
+
+    UpdateVersionList();
+    ShowVersion(m_version);
+}
+
+wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
+{
+    auto *pane = new wxPanel(parent);
+    m_versionChoice = new wxChoice(pane, wxID_ANY);
+    m_newButton = new wxButton(pane, wxID_ANY, "New Version...");
+    m_progress = new wxStaticText(pane, wxID_ANY, "");
+    m_doneButton = new wxButton(pane, wxID_ANY, "Mark Version Done");
+
+    const auto item = wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(6));
+    auto *row = new wxBoxSizer(wxHORIZONTAL);
+    row->Add(new wxStaticText(pane, wxID_ANY, "Version"), item);
+    row->Add(m_versionChoice, item);
+    row->Add(m_newButton, item);
+    row->AddStretchSpacer();
+    row->Add(m_progress, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(12)));
+    row->Add(m_doneButton, wxSizerFlags().CenterVertical());
+
+    auto *splitter = new wxSplitterWindow(pane, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
+    splitter->SetMinimumPaneSize(FromDIP(130));
+    splitter->SetSashGravity(0.5);
+    m_editor = new InstructionsEditor(splitter, m_project, [this] { m_onTitleChanged(this); });
+    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); });
+    splitter->SplitHorizontally(m_editor, m_benchmarks);
+
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(row, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
+    sizer->Add(splitter, wxSizerFlags(1).Expand());
+    pane->SetSizer(sizer);
+
+    m_versionChoice->Bind(wxEVT_CHOICE, [this](wxCommandEvent &event) {
+        const core::Version version = m_versions.at(event.GetSelection());
+        SelectVersion(version);
+    });
+    m_newButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskNewVersion(); });
+    m_doneButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        m_benchmarks->SetVersionDone(!m_benchmarks->GetTable().done);
+    });
+    return pane;
 }
 
 wxString ProjectPage::GetTitle() const
 {
     return (m_editor->IsModified() ? "* " : "") + wxString(m_project.name());
+}
+
+void ProjectPage::SelectVersion(const core::Version &version)
+{
+    if (version != m_version && m_editor->ConfirmLeave())
+        ShowVersion(version);
+    else
+        UpdateVersionList(); // put the list back on the current version
+}
+
+void ProjectPage::ShowVersion(const core::Version &version)
+{
+    m_version = version;
+    m_editor->ShowVersion(version);
+    m_file.refresh();
+    m_benchmarks->ShowVersion(version);
+    UpdateVersionList();
+}
+
+bool ProjectPage::CanStartVersion() const
+{
+    return m_file.error().empty() && m_file.table(m_versions.back()).done;
+}
+
+void ProjectPage::StartVersion(const core::Version &version)
+{
+    if (!CanStartVersion() || version <= m_versions.back() || !m_editor->ConfirmLeave())
+        return;
+    try {
+        m_file.save(version, {});
+    } catch (const std::runtime_error &error) {
+        RefreshFromDisk();
+        wxMessageDialog(this, wxString("The version was not created. ") + error.what(), "New version",
+                        wxOK | wxICON_ERROR)
+            .ShowModal();
+        return;
+    }
+    ShowVersion(version);
+}
+
+void ProjectPage::AskNewVersion()
+{
+    core::Version next = m_versions.back();
+    ++next.patch;
+    wxTextEntryDialog dialog(this, "Version number, for example " + next.toString() + ":", "New version",
+                             next.toString());
+    while (dialog.ShowModal() == wxID_OK) {
+        const auto version = core::Version::parse(dialog.GetValue().Trim().Trim(false).utf8_string());
+        if (version && *version > m_versions.back()) {
+            StartVersion(*version);
+            return;
+        }
+        wxMessageDialog(this,
+                        "Please use three numbers separated by dots, newer than " + m_versions.back().toString() + ".",
+                        "New version", wxOK | wxICON_INFORMATION)
+            .ShowModal();
+    }
+}
+
+void ProjectPage::RefreshFromDisk()
+{
+    if (!m_file.refresh())
+        return;
+    m_benchmarks->Reload();
+    UpdateVersionList();
+}
+
+void ProjectPage::UpdateVersionList()
+{
+    // Versions can have instructions, benchmarks or both.
+    const auto withInstructions = m_project.versions();
+    const auto withBenchmarks = m_file.versions();
+    std::vector<core::Version> versions;
+    std::set_union(withInstructions.begin(), withInstructions.end(), withBenchmarks.begin(), withBenchmarks.end(),
+                   std::back_inserter(versions));
+    if (m_versions.empty() && !versions.empty())
+        m_version = versions.back(); // first call: start on the latest version
+
+    auto position = std::lower_bound(versions.begin(), versions.end(), m_version);
+    if (position == versions.end() || *position != m_version)
+        position = versions.insert(position, m_version);
+    const int index = static_cast<int>(position - versions.begin());
+    m_versions = std::move(versions);
+
+    wxArrayString names;
+    for (const core::Version &version : m_versions)
+        names.push_back(version.toString() + (m_file.table(version).done ? " (done)" : ""));
+    if (names != m_versionChoice->GetStrings())
+        m_versionChoice->Set(names);
+    m_versionChoice->SetSelection(index);
+    UpdateVersionControls();
+}
+
+void ProjectPage::UpdateVersionControls()
+{
+    const core::BenchmarkTable table = m_file.table(m_version);
+    const bool isLatest = m_version == m_versions.back();
+
+    m_progress->SetLabel(table.benchmarks.empty()
+                             ? wxString()
+                             : wxString::Format("%zu of %zu checks", table.checksMade(), table.checksTotal()));
+    // Only the latest version can be reopened: later ones started because it was done.
+    m_doneButton->SetLabel(table.done ? "Reopen Version" : "Mark Version Done");
+    m_doneButton->Enable(m_file.error().empty() && (table.done ? isLatest : table.allMet()));
+    m_newButton->Enable(CanStartVersion());
+    m_progress->GetParent()->Layout();
 }

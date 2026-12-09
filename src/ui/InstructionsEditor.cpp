@@ -3,19 +3,14 @@
 #include "core/TextFile.h"
 
 #include <wx/filedlg.h>
-#include <wx/textdlg.h>
 #include <wx/wx.h>
 
-#include <algorithm>
 #include <stdexcept>
 
 InstructionsEditor::InstructionsEditor(wxWindow *parent, const core::Project &project,
                                        std::function<void()> onModifiedChanged)
-    : wxPanel(parent), m_project(project), m_onModifiedChanged(std::move(onModifiedChanged)),
-      m_versions(project.versions())
+    : wxPanel(parent), m_project(project), m_onModifiedChanged(std::move(onModifiedChanged))
 {
-    m_versionChoice = new wxChoice(this, wxID_ANY);
-    auto *newButton = new wxButton(this, wxID_ANY, "New Version...");
     auto *loadButton = new wxButton(this, wxID_ANY, "Load File...");
     m_saveButton = new wxButton(this, wxID_ANY, "Save");
     m_saveButton->Disable();
@@ -25,9 +20,7 @@ InstructionsEditor::InstructionsEditor(wxWindow *parent, const core::Project &pr
 
     const auto item = wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(6));
     auto *row = new wxBoxSizer(wxHORIZONTAL);
-    row->Add(new wxStaticText(this, wxID_ANY, "Instructions for"), item);
-    row->Add(m_versionChoice, item);
-    row->Add(newButton, item);
+    row->Add(new wxStaticText(this, wxID_ANY, "Instructions"), item);
     row->AddStretchSpacer();
     row->Add(loadButton, item);
     row->Add(m_saveButton, wxSizerFlags().CenterVertical());
@@ -38,15 +31,9 @@ InstructionsEditor::InstructionsEditor(wxWindow *parent, const core::Project &pr
     sizer->Add(m_message, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
     SetSizer(sizer);
 
-    m_versionChoice->Bind(wxEVT_CHOICE, [this](wxCommandEvent &event) {
-        SelectVersion(m_versions.at(event.GetSelection()));
-    });
-    newButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskNewVersion(); });
     loadButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFile(); });
     m_saveButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { Save(); });
     m_text->Bind(wxEVT_TEXT, [this](wxCommandEvent &) { SetModified(true); });
-
-    ShowVersion(m_versions.empty() ? core::Version{} : m_versions.back());
 }
 
 std::string InstructionsEditor::GetUtf8Text() const
@@ -137,35 +124,9 @@ void InstructionsEditor::LoadFile(const std::filesystem::path &file)
     SetMessage("Loaded " + wxString(file.filename().wstring()) + ". Press Save to keep it in the project.");
 }
 
-void InstructionsEditor::AskNewVersion()
-{
-    core::Version next = m_versions.back();
-    ++next.patch;
-    wxTextEntryDialog dialog(this, "Version number, for example V-0.0.2:", "New version", next.toString());
-    while (dialog.ShowModal() == wxID_OK) {
-        const auto version = core::Version::parse(dialog.GetValue().Trim().Trim(false).utf8_string());
-        if (version) {
-            SelectVersion(*version);
-            return;
-        }
-        wxMessageDialog(this, "Please use three numbers separated by dots, such as V-0.0.2.", "New version",
-                        wxOK | wxICON_INFORMATION)
-            .ShowModal();
-    }
-}
-
-void InstructionsEditor::SelectVersion(const core::Version &version)
-{
-    if (version != m_version && ConfirmLeave())
-        ShowVersion(version);
-    else
-        UpdateVersionList(); // put the list back on the current version
-}
-
 void InstructionsEditor::ShowVersion(const core::Version &version)
 {
     m_version = version;
-    UpdateVersionList();
     m_savedText.clear();
     SetMessage("");
     try {
@@ -177,21 +138,6 @@ void InstructionsEditor::ShowVersion(const core::Version &version)
     }
     m_text->ChangeValue(wxString::FromUTF8(m_savedText));
     SetModified(false);
-}
-
-void InstructionsEditor::UpdateVersionList()
-{
-    const auto position = std::lower_bound(m_versions.begin(), m_versions.end(), m_version);
-    const int index = static_cast<int>(position - m_versions.begin());
-    if (position == m_versions.end() || *position != m_version)
-        m_versions.insert(position, m_version);
-
-    wxArrayString names;
-    for (const core::Version &version : m_versions)
-        names.push_back(version.toString());
-    m_versionChoice->Set(names);
-    m_versionChoice->SetSelection(index);
-    Layout();
 }
 
 void InstructionsEditor::SetModified(bool modified)
