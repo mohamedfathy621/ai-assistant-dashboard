@@ -1,12 +1,18 @@
 #include "check.h"
+#include "core/Agent.h"
+#include "core/Process.h"
 #include "core/Session.h"
 #include "core/TextFile.h"
+#include "ui/AgentBar.h"
 #include "ui/BenchmarkPanel.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/MainFrame.h"
 #include "ui/ProjectPage.h"
+#include "ui/WorkDialog.h"
 
 #include <wx/app.h>
+#include <wx/checkbox.h>
+#include <wx/dialog.h>
 #include <wx/init.h>
 #include <wx/modalhook.h>
 #include <wx/statusbr.h>
@@ -15,6 +21,8 @@
 #include <windows.h>
 
 #include <deque>
+#include <functional>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -24,24 +32,70 @@ namespace {
 class DialogAnswers : public wxModalDialogHook
 {
 public:
+    using Action = std::function<int(wxDialog *)>;
+
     DialogAnswers() { Register(); }
-    void Expect(int answer) { m_answers.push_back(answer); }
-    bool AllUsed() const { return m_answers.empty(); }
+    void Expect(int answer)
+    {
+        Expect([answer](wxDialog *) { return answer; });
+    }
+    // The action can fill in the dialog, and returns the button to press.
+    void Expect(Action action) { m_actions.push_back(std::move(action)); }
+    bool AllUsed() const { return m_actions.empty(); }
 
 protected:
-    int Enter(wxDialog *) override
+    int Enter(wxDialog *dialog) override
     {
-        CHECK(!m_answers.empty());
-        if (m_answers.empty())
+        if (dialog->GetName() == kWorkDialogName)
+            return wxID_NONE; // really show it: it closes by itself
+        CHECK(!m_actions.empty());
+        if (m_actions.empty()) {
+            std::cerr << "unexpected dialog: " << dialog->GetTitle() << "\n";
             return wxID_CANCEL;
-        const int answer = m_answers.front();
-        m_answers.pop_front();
-        return answer;
+        }
+        const Action action = std::move(m_actions.front());
+        m_actions.pop_front();
+        return action(dialog);
     }
 
 private:
-    std::deque<int> m_answers;
+    std::deque<Action> m_actions;
 };
+
+// An agent unlike Claude Code, to show that the windows work with any provider.
+class TestAgent : public core::Agent
+{
+public:
+    core::AgentState state = core::AgentState::NotInstalled;
+    std::deque<std::string> replies; // JSON, or "!message" for an error
+    std::vector<core::AgentRequest> requests;
+    bool failInstall = false;
+
+    std::string name() const override { return "Test Agent"; }
+    std::string installNotice() const override { return "install notice"; }
+    std::string signInNotice() const override { return "sign-in notice"; }
+    core::AgentStatus status(std::stop_token) override { return {state, "detail"}; }
+    void install(std::stop_token) override
+    {
+        if (std::exchange(failInstall, false))
+            throw core::AgentError("no internet");
+        state = core::AgentState::SignedOut;
+    }
+    void signIn(std::stop_token) override { state = core::AgentState::Ready; }
+    core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
+    {
+        requests.push_back(request);
+        if (replies.empty())
+            throw core::AgentError("no reply prepared");
+        const std::string reply = replies.front();
+        replies.pop_front();
+        if (reply.starts_with("!"))
+            throw core::AgentError(reply.substr(1));
+        return {reply, "conversation"};
+    }
+};
+
+TestAgent g_agent;
 
 void testTabsAndSession(const fs::path &dir)
 {
@@ -50,7 +104,7 @@ void testTabsAndSession(const fs::path &dir)
     for (const auto &folder : {a, b, c})
         fs::create_directories(folder / "sub");
 
-    auto *frame = new MainFrame(session);
+    auto *frame = new MainFrame(session, g_agent);
     frame->Show();
     CHECK(!frame->GetTabs()->IsShown());
     frame->OpenFolders({a, b, c});
@@ -67,7 +121,7 @@ void testTabsAndSession(const fs::path &dir)
     wxTheApp->ProcessIdle();
 
     fs::remove_all(a);
-    frame = new MainFrame(session);
+    frame = new MainFrame(session, g_agent);
     frame->Show();
     frame->RestoreSession();
     CHECK(frame->GetTabs()->GetPageCount() == 2);
@@ -88,7 +142,7 @@ void testInstructions(const fs::path &dir)
     core::writeTextFile(input, arabic);
 
     DialogAnswers dialogs;
-    auto *frame = new MainFrame(dir / "instructions-session.txt");
+    auto *frame = new MainFrame(dir / "instructions-session.txt", g_agent);
     frame->Show();
     frame->OpenFolders({a, b});
     auto *first = frame->GetPage(0)->GetEditor();
@@ -155,7 +209,7 @@ void testInstructions(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 
     // Reopening shows the newest saved version.
-    frame = new MainFrame(dir / "instructions-session.txt");
+    frame = new MainFrame(dir / "instructions-session.txt", g_agent);
     frame->RestoreSession();
     CHECK((frame->GetPage(0)->GetVersion() == core::Version{0, 0, 2}));
     frame->Close();
@@ -169,7 +223,7 @@ void testBenchmarks(const fs::path &dir)
     fs::create_directories(root);
 
     DialogAnswers dialogs;
-    auto *frame = new MainFrame(dir / "benchmarks-session.txt");
+    auto *frame = new MainFrame(dir / "benchmarks-session.txt", g_agent);
     frame->Show();
     frame->OpenFolders({root});
     auto *page = frame->GetPage(0);
@@ -248,6 +302,140 @@ void testBenchmarks(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+template <typename Control>
+Control *find(wxDialog *dialog, const char *name)
+{
+    return dynamic_cast<Control *>(wxWindow::FindWindowByName(name, dialog));
+}
+
+void testGenerating(const fs::path &dir)
+{
+    const fs::path root = dir / "generating";
+    fs::create_directories(root);
+    const std::string two = R"({"questions":[],"benchmarks":[{"title":"A","metric":"a"},{"title":"B","metric":"b"}]})";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"C","metric":"c"}]})";
+    const std::string questions = R"({"questions":["First?","Second?"],"benchmarks":[]})";
+
+    DialogAnswers dialogs;
+    auto *frame = new MainFrame(dir / "generating-session.txt", g_agent);
+    frame->Show();
+    frame->OpenFolders({root});
+    auto *page = frame->GetPage(0);
+    auto *panel = page->GetBenchmarks();
+    auto *text = page->GetEditor()->GetTextCtrl();
+    const auto titles = [&] {
+        std::string all;
+        for (const auto &benchmark : core::BenchmarkFile(page->GetProject()).table({0, 0, 1}).benchmarks)
+            all += benchmark.title + " ";
+        return all;
+    };
+
+    // Without instructions there is nothing to generate from.
+    dialogs.Expect(wxID_OK);
+    page->Generate();
+    text->SetValue("Build a shop");
+
+    // Nothing is installed unless the user agrees.
+    dialogs.Expect(wxID_NO);
+    page->Generate();
+    CHECK(g_agent.state == core::AgentState::NotInstalled);
+    CHECK(g_agent.requests.empty());
+
+    // Install (failing once), sign in, questions one at a time, then review.
+    g_agent.failInstall = true;
+    g_agent.replies = {questions, two};
+    dialogs.Expect(wxID_YES); // install
+    dialogs.Expect(wxID_YES); // it failed: try again
+    dialogs.Expect(wxID_YES); // sign in
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(!find<wxCheckBox>(dialog, "allow-reading")->GetValue());
+        return wxID_OK;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetTitle() == "Question 1 of 2");
+        find<wxTextCtrl>(dialog, "answer")->SetValue("My answer");
+        return wxID_OK;
+    });
+    dialogs.Expect(wxID_IGNORE);
+    dialogs.Expect([&](wxDialog *) {
+        CHECK(titles().empty()); // nothing is saved before the user accepts
+        return wxID_OK;
+    });
+    page->Generate();
+    CHECK(frame->GetAgentBar()->GetState() == core::AgentState::Ready);
+    CHECK(titles() == "A B ");
+    CHECK(g_agent.requests.size() == 2);
+    CHECK(!g_agent.requests.at(0).allowReading);
+    CHECK(g_agent.requests.at(1).prompt.find("My answer") != std::string::npos);
+    CHECK(g_agent.requests.at(1).conversation == "conversation");
+
+    // Feedback, with one failure that keeps the list. Existing rows are kept.
+    g_agent.replies = {two, "!limit reached", one};
+    dialogs.Expect([](wxDialog *dialog) {
+        find<wxCheckBox>(dialog, "allow-reading")->SetValue(true);
+        return wxID_OK;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        find<wxTextCtrl>(dialog, "feedback")->SetValue("Only one please");
+        return wxID_REDO;
+    });
+    dialogs.Expect(wxID_NO); // the error: do not try again
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxTextCtrl>(dialog, "feedback")->GetValue() == "Only one please");
+        return wxID_REDO;
+    });
+    dialogs.Expect(wxID_OK);
+    page->Generate();
+    CHECK(titles() == "A B C ");
+    CHECK(g_agent.requests.at(2).allowReading);
+    CHECK(g_agent.requests.back().prompt.find("Only one please") != std::string::npos);
+
+    // Unticked suggestions are not added, and an agent's change is not lost.
+    g_agent.replies = {two};
+    dialogs.Expect(wxID_OK);
+    dialogs.Expect([&](wxDialog *dialog) {
+        core::BenchmarkFile(page->GetProject()).save({0, 0, 1}, {false, {{"changed", ""}}});
+        dynamic_cast<wxCheckBox *>(wxWindow::FindWindowByName(wxCheckBoxNameStr, dialog))->SetValue(false);
+        return wxID_OK;
+    });
+    page->Generate();
+    CHECK(titles() == "changed B ");
+
+    // Cancelling, at the questions or in the review, changes nothing.
+    g_agent.replies = {questions};
+    dialogs.Expect(wxID_OK);
+    dialogs.Expect(wxID_CANCEL);
+    page->Generate();
+    g_agent.replies = {two};
+    dialogs.Expect(wxID_OK);
+    dialogs.Expect(wxID_CANCEL);
+    dialogs.Expect(wxID_YES); // discard
+    page->Generate();
+    CHECK(titles() == "changed B ");
+
+    // Cancelling long work ends it without an error.
+    bool stopped = false;
+    frame->CallAfter([] {
+        auto *dialog = wxWindow::FindWindowByName(kWorkDialogName);
+        CHECK(dialog != nullptr);
+        if (dialog)
+            dialog->Close();
+    });
+    CHECK(!RunWithProgress(frame, "t", "m", [&](std::stop_token stop) {
+        while (!stop.stop_requested())
+            Sleep(10);
+        stopped = true;
+        throw core::Cancelled();
+    }));
+    CHECK(stopped);
+    CHECK(panel->IsEditable());
+
+    dialogs.Expect(wxID_NO); // the instructions were never saved
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -272,6 +460,7 @@ int main(int argc, char **argv)
     testTabsAndSession(dir);
     testInstructions(dir);
     testBenchmarks(dir);
+    testGenerating(dir);
     fs::remove_all(dir);
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

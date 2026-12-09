@@ -24,11 +24,14 @@ target_compile_definitions(dashboard_core PUBLIC UNICODE _UNICODE NOMINMAX)
 find_package(wxWidgets CONFIG REQUIRED COMPONENTS aui core base)
 
 add_library(dashboard_ui STATIC
+    src/ui/AgentBar.cpp
     src/ui/BenchmarkPanel.cpp
     src/ui/FolderTree.cpp
+    src/ui/GenerateBenchmarks.cpp
     src/ui/InstructionsEditor.cpp
     src/ui/MainFrame.cpp
-    src/ui/ProjectPage.cpp)
+    src/ui/ProjectPage.cpp
+    src/ui/WorkDialog.cpp)
 target_link_libraries(dashboard_ui PUBLIC dashboard_core wx::aui wx::core wx::base)
 
 # WIN32 = a windowed app, with no console behind it.

@@ -1,3 +1,4 @@
+#include "core/ClaudeCode.h"
 #include "ui/MainFrame.h"
 
 #include <wx/stdpaths.h>
@@ -14,11 +15,14 @@ public:
         SetAppearance(Appearance::Dark);
 
         const std::filesystem::path config = wxStandardPaths::Get().GetUserConfigDir().ToStdWstring();
-        auto *frame = new MainFrame(config / "AI Assistant Dashboard" / "session.txt");
+        auto *frame = new MainFrame(config / "AI Assistant Dashboard" / "session.txt", m_agent);
         frame->Show();
         frame->RestoreSession();
         return true;
     }
+
+private:
+    core::ClaudeCode m_agent; // the only place that chooses a provider
 };
 
 wxIMPLEMENT_APP(DashboardApp);

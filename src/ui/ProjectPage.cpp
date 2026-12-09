@@ -2,6 +2,7 @@
 
 #include "ui/BenchmarkPanel.h"
 #include "ui/FolderTree.h"
+#include "ui/GenerateBenchmarks.h"
 #include "ui/InstructionsEditor.h"
 
 #include <wx/splitter.h>
@@ -12,8 +13,10 @@
 #include <iterator>
 #include <stdexcept>
 
-ProjectPage::ProjectPage(wxWindow *parent, core::Project project, std::function<void(ProjectPage *)> onTitleChanged)
-    : wxPanel(parent), m_project(std::move(project)), m_file(m_project), m_onTitleChanged(std::move(onTitleChanged))
+ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agentBar,
+                         std::function<void(ProjectPage *)> onTitleChanged)
+    : wxPanel(parent), m_project(std::move(project)), m_file(m_project), m_agentBar(agentBar),
+      m_onTitleChanged(std::move(onTitleChanged))
 {
     auto *splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
     splitter->SetMinimumPaneSize(FromDIP(120));
@@ -49,7 +52,7 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     splitter->SetMinimumPaneSize(FromDIP(130));
     splitter->SetSashGravity(0.5);
     m_editor = new InstructionsEditor(splitter, m_project, [this] { m_onTitleChanged(this); });
-    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); });
+    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); }, [this] { Generate(); });
     splitter->SplitHorizontally(m_editor, m_benchmarks);
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -136,6 +139,21 @@ void ProjectPage::RefreshFromDisk()
         return;
     m_benchmarks->Reload();
     UpdateVersionList();
+}
+
+void ProjectPage::Generate()
+{
+    const std::string instructions = m_editor->GetTextCtrl()->GetValue().Trim().utf8_string();
+    if (instructions.empty()) {
+        wxMessageDialog(this, "Please write or load the instructions for this version first.", "Generate benchmarks",
+                        wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        return;
+    }
+    const GenerateRequest request{m_project.root(), m_version.toString(), instructions,
+                                  m_benchmarks->GetTable().benchmarks};
+    GenerateBenchmarks(this, m_agentBar, request, m_allowReading,
+                       [this](const std::vector<core::Benchmark> &list) { return m_benchmarks->AddAll(list); });
 }
 
 void ProjectPage::UpdateVersionList()

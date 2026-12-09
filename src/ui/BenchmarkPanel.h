@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 class BenchmarkModel;
 class wxButton;
@@ -17,8 +18,10 @@ class wxStaticText;
 class BenchmarkPanel : public wxPanel
 {
 public:
-    // onChanged runs after the file was saved or reloaded.
-    BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged);
+    // onChanged runs after the file was saved or reloaded, onGenerate when the
+    // user wants the agent to suggest benchmarks.
+    BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged,
+                   std::function<void()> onGenerate);
 
     void ShowVersion(const core::Version &version);
     // Shows the file's current contents again.
@@ -29,6 +32,8 @@ public:
 
     void SetCheck(std::size_t row, core::Check check, bool value);
     void Add(const core::Benchmark &benchmark);
+    // Adds several at the end. Returns an error message, or "" if they were saved.
+    wxString AddAll(const std::vector<core::Benchmark> &benchmarks);
     void Delete(std::size_t row);
     // Moves a benchmark one row up (-1) or down (+1).
     void Move(std::size_t row, int direction);
@@ -41,7 +46,8 @@ private:
     void AskDelete(std::size_t row);
     std::optional<std::size_t> GetSelectedRow() const;
     void SelectRow(std::size_t row);
-    void Save(const core::BenchmarkTable &table);
+    // Returns an error message, or "" if the table was saved.
+    wxString Save(const core::BenchmarkTable &table);
     void UpdateButtons();
     void SetMessage(const wxString &message, bool isError);
 
@@ -52,6 +58,7 @@ private:
 
     BenchmarkModel *m_model = nullptr; // owned by m_list
     wxDataViewCtrl *m_list = nullptr;
+    wxButton *m_generate = nullptr;
     wxButton *m_add = nullptr;
     wxButton *m_edit = nullptr;
     wxButton *m_delete = nullptr;

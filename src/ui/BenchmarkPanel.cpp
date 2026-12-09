@@ -100,9 +100,11 @@ private:
     BenchmarkPanel &m_panel;
 };
 
-BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged)
+BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged,
+                               std::function<void()> onGenerate)
     : wxPanel(parent), m_file(file), m_onChanged(std::move(onChanged))
 {
+    m_generate = new wxButton(this, wxID_ANY, "Generate...");
     m_add = new wxButton(this, wxID_ANY, "Add...");
     m_edit = new wxButton(this, wxID_ANY, "Edit...");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
@@ -126,7 +128,7 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     row->Add(new wxStaticText(this, wxID_ANY, "Benchmarks"), wxSizerFlags().CenterVertical());
     row->AddStretchSpacer();
-    for (wxButton *button : {m_add, m_edit, m_delete, m_up, m_down})
+    for (wxButton *button : {m_generate, m_add, m_edit, m_delete, m_up, m_down})
         row->Add(button, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(row, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
@@ -140,6 +142,7 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
                 action(*selected);
         });
     };
+    m_generate->Bind(wxEVT_BUTTON, [generate = std::move(onGenerate)](wxCommandEvent &) { generate(); });
     m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskAdd(); });
     onSelected(m_edit, [this](std::size_t selected) { AskEdit(selected); });
     onSelected(m_delete, [this](std::size_t selected) { AskDelete(selected); });
@@ -183,13 +186,13 @@ void BenchmarkPanel::Reload()
     else if (m_table.done)
         SetMessage("This version is done, so its benchmarks are locked.", false);
     else if (m_table.benchmarks.empty())
-        SetMessage("Press Add to write the first benchmark for this version.", false);
+        SetMessage("Press Add to write a benchmark, or Generate to let an agent suggest some.", false);
     else
         SetMessage("Changes are saved automatically.", false);
     UpdateButtons();
 }
 
-void BenchmarkPanel::Save(const core::BenchmarkTable &table)
+wxString BenchmarkPanel::Save(const core::BenchmarkTable &table)
 {
     wxString error;
     try {
@@ -204,6 +207,7 @@ void BenchmarkPanel::Save(const core::BenchmarkTable &table)
     if (!error.empty() && m_file.error().empty())
         SetMessage(error, true);
     m_onChanged();
+    return error;
 }
 
 void BenchmarkPanel::SetCheck(std::size_t row, core::Check check, bool value)
@@ -224,6 +228,20 @@ void BenchmarkPanel::Add(const core::Benchmark &benchmark)
     Save(table);
     if (m_table == table)
         SelectRow(table.benchmarks.size() - 1);
+}
+
+wxString BenchmarkPanel::AddAll(const std::vector<core::Benchmark> &benchmarks)
+{
+    // Nothing on screen would be overwritten, so start from what is in the file.
+    if (m_file.refresh())
+        Reload();
+    if (!m_file.error().empty())
+        return wxString::FromUTF8(m_file.error());
+    if (m_table.done)
+        return "This version is done, so its benchmarks are locked.";
+    auto table = m_table;
+    table.benchmarks.insert(table.benchmarks.end(), benchmarks.begin(), benchmarks.end());
+    return Save(table);
 }
 
 void BenchmarkPanel::Delete(std::size_t row)
@@ -317,6 +335,7 @@ void BenchmarkPanel::UpdateButtons()
 {
     const bool editable = IsEditable();
     const auto row = GetSelectedRow();
+    m_generate->Enable(editable);
     m_add->Enable(editable);
     m_edit->Enable(editable && row);
     m_delete->Enable(editable && row);

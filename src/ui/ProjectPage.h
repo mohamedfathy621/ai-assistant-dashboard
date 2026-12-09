@@ -8,6 +8,7 @@
 #include <functional>
 #include <vector>
 
+class AgentBar;
 class BenchmarkPanel;
 class InstructionsEditor;
 class wxButton;
@@ -19,7 +20,8 @@ class wxStaticText;
 class ProjectPage : public wxPanel
 {
 public:
-    ProjectPage(wxWindow *parent, core::Project project, std::function<void(ProjectPage *)> onTitleChanged);
+    ProjectPage(wxWindow *parent, core::Project project, AgentBar &agentBar,
+                std::function<void(ProjectPage *)> onTitleChanged);
 
     const core::Project &GetProject() const { return m_project; }
     InstructionsEditor *GetEditor() const { return m_editor; }
@@ -36,6 +38,8 @@ public:
     void StartVersion(const core::Version &version);
     // Picks up changes that other programs made to the benchmarks.
     void RefreshFromDisk();
+    // Lets the agent suggest benchmarks from the instructions on screen.
+    void Generate();
 
 private:
     wxWindow *CreateVersionPane(wxWindow *parent);
@@ -46,6 +50,8 @@ private:
 
     core::Project m_project;
     core::BenchmarkFile m_file;
+    AgentBar &m_agentBar;
+    bool m_allowReading = false;
     std::function<void(ProjectPage *)> m_onTitleChanged;
     std::vector<core::Version> m_versions;
     core::Version m_version;

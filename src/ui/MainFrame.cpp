@@ -1,6 +1,7 @@
 #include "ui/MainFrame.h"
 
 #include "core/Session.h"
+#include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/ProjectPage.h"
 
@@ -18,7 +19,7 @@ namespace {
 enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE };
 }
 
-MainFrame::MainFrame(fs::path sessionFile)
+MainFrame::MainFrame(fs::path sessionFile, core::Agent &agent)
     : wxFrame(nullptr, wxID_ANY, "AI Assistant Dashboard"), m_sessionFile(std::move(sessionFile))
 {
     CreateMenus();
@@ -30,6 +31,8 @@ MainFrame::MainFrame(fs::path sessionFile)
     auto *openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
     toolbarSizer->Add(openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
+    m_agentBar = new AgentBar(toolbar, agent);
+    toolbarSizer->Add(m_agentBar, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
     toolbar->SetSizer(toolbarSizer);
 
     m_welcome = new wxPanel(content);
@@ -69,15 +72,19 @@ MainFrame::MainFrame(fs::path sessionFile)
             page->RefreshFromDisk();
         }
     });
-    // Coming back from another program, which may have changed the benchmarks.
+    // Coming back from another program, which may have changed the benchmarks or
+    // set up the agent.
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent &event) {
         event.Skip();
-        if (event.GetActive() && !IsBeingDeleted() && GetCurrentPage())
+        if (!event.GetActive() || IsBeingDeleted())
+            return;
+        m_agentBar->CheckAgent();
+        if (GetCurrentPage())
             GetCurrentPage()->RefreshFromDisk();
     });
     Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnCloseWindow, this);
 
-    SetMinClientSize(FromDIP(wxSize(640, 400)));
+    SetMinClientSize(FromDIP(wxSize(860, 480)));
     SetClientSize(FromDIP(wxSize(1100, 700)));
     Centre();
     UpdateView();
@@ -171,7 +178,7 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
 
         core::Project project(folder);
         const wxString path = project.root().wstring();
-        auto *page = new ProjectPage(m_tabs, std::move(project), [this](ProjectPage *changed) {
+        auto *page = new ProjectPage(m_tabs, std::move(project), *m_agentBar, [this](ProjectPage *changed) {
             const int position = m_tabs->GetPageIndex(changed);
             if (position != wxNOT_FOUND)
                 m_tabs->SetPageText(position, changed->GetTitle());

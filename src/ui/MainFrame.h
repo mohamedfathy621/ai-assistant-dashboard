@@ -7,19 +7,24 @@
 #include <filesystem>
 #include <vector>
 
+namespace core {
+class Agent;
+}
+class AgentBar;
 class ProjectPage;
 
 class MainFrame : public wxFrame
 {
 public:
     // The open folders are remembered in sessionFile.
-    explicit MainFrame(std::filesystem::path sessionFile);
+    MainFrame(std::filesystem::path sessionFile, core::Agent &agent);
 
     void RestoreSession();
     // Opens one tab per folder. A folder that is already open is selected instead.
     void OpenFolders(const std::vector<std::filesystem::path> &folders);
 
     wxAuiNotebook *GetTabs() const { return m_tabs; }
+    AgentBar *GetAgentBar() const { return m_agentBar; }
     ProjectPage *GetPage(std::size_t index) const;
     ProjectPage *GetCurrentPage() const;
 
@@ -39,4 +44,5 @@ private:
     std::filesystem::path m_sessionFile;
     wxPanel *m_welcome = nullptr;
     wxAuiNotebook *m_tabs = nullptr;
+    AgentBar *m_agentBar = nullptr;
 };
