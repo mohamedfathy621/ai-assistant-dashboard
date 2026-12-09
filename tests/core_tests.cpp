@@ -1,5 +1,6 @@
 #include "check.h"
 #include "core/Project.h"
+#include "core/Session.h"
 #include "core/TextFile.h"
 
 #include <windows.h>
@@ -106,6 +107,25 @@ void testProject(const fs::path &dir)
     CHECK(!fs::exists(gone.root()));
 }
 
+void testSession(const fs::path &dir)
+{
+    const fs::path file = dir / "settings" / "session.txt";
+    CHECK(core::loadSession(file).folders.empty());
+
+    const core::Session session{{dir / "one", dir / L"\x0645\x0634\x0631\x0648\x0639 two"}, 1};
+    core::saveSession(file, session);
+    CHECK(core::loadSession(file).folders == session.folders);
+    CHECK(core::loadSession(file).active == 1);
+
+    core::saveSession(file, {});
+    CHECK(core::loadSession(file).folders.empty());
+
+    writeBytes(file, "nonsense");
+    CHECK(core::loadSession(file).folders.empty());
+    writeBytes(file, "7\nC:\\a\n");
+    CHECK(core::loadSession(file).active == 0);
+}
+
 } // namespace
 
 int main()
@@ -115,6 +135,7 @@ int main()
     testVersions();
     testTextFiles(dir);
     testProject(dir);
+    testSession(dir);
     fs::remove_all(dir);
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;

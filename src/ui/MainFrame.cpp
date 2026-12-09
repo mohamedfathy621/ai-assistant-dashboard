@@ -1,0 +1,220 @@
+#include "ui/MainFrame.h"
+
+#include "core/Session.h"
+#include "ui/ProjectPage.h"
+
+#include <wx/aui/tabart.h>
+#include <wx/dirdlg.h>
+#include <wx/wupdlock.h>
+#include <wx/wx.h>
+
+#include <stdexcept>
+#include <system_error>
+
+namespace fs = std::filesystem;
+
+namespace {
+enum { ID_CLOSE_TAB = wxID_HIGHEST + 1 };
+}
+
+MainFrame::MainFrame(fs::path sessionFile)
+    : wxFrame(nullptr, wxID_ANY, "AI Assistant Dashboard"), m_sessionFile(std::move(sessionFile))
+{
+    CreateMenus();
+    CreateStatusBar();
+
+    auto *content = new wxPanel(this);
+
+    auto *toolbar = new wxPanel(content);
+    auto *openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
+    auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
+    toolbarSizer->Add(openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
+    toolbar->SetSizer(toolbarSizer);
+
+    m_welcome = new wxPanel(content);
+    auto *title = new wxStaticText(m_welcome, wxID_ANY, "No folders open");
+    title->SetFont(title->GetFont().Scaled(1.6f).Bold());
+    auto *hint = new wxStaticText(m_welcome, wxID_ANY,
+                                  "Press Open Folders to begin. You can select several folders at once.");
+    auto *welcomeSizer = new wxBoxSizer(wxVERTICAL);
+    welcomeSizer->AddStretchSpacer();
+    welcomeSizer->Add(title, wxSizerFlags().Center().Border(wxALL, FromDIP(6)));
+    welcomeSizer->Add(hint, wxSizerFlags().Center().Border(wxALL, FromDIP(6)));
+    welcomeSizer->AddStretchSpacer();
+    m_welcome->SetSizer(welcomeSizer);
+
+    m_tabs = new wxAuiNotebook(content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                               wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
+                                   wxAUI_NB_WINDOWLIST_BUTTON | wxAUI_NB_CLOSE_ON_ALL_TABS |
+                                   wxAUI_NB_MIDDLE_CLICK_CLOSE | wxBORDER_NONE);
+    m_tabs->SetArtProvider(new wxAuiFlatTabArt);
+
+    auto *sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(toolbar, wxSizerFlags().Expand());
+    sizer->Add(m_welcome, wxSizerFlags(1).Expand());
+    sizer->Add(m_tabs, wxSizerFlags(1).Expand());
+    content->SetSizer(sizer);
+
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSED, [this](wxAuiNotebookEvent &) { OnTabClosed(); });
+    m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent &event) {
+        event.Skip();
+        if (const auto *page = GetCurrentPage())
+            SetStatusText(page->GetProject().root().wstring());
+    });
+    Bind(wxEVT_CLOSE_WINDOW, &MainFrame::OnCloseWindow, this);
+
+    SetMinClientSize(FromDIP(wxSize(640, 400)));
+    SetClientSize(FromDIP(wxSize(1100, 700)));
+    Centre();
+    UpdateView();
+}
+
+void MainFrame::CreateMenus()
+{
+    auto *file = new wxMenu;
+    file->Append(wxID_OPEN, "&Open Folders...\tCtrl+O");
+    file->Append(ID_CLOSE_TAB, "&Close Tab\tCtrl+W");
+    file->AppendSeparator();
+    file->Append(wxID_EXIT, "E&xit");
+
+    auto *bar = new wxMenuBar;
+    bar->Append(file, "&File");
+    SetMenuBar(bar);
+
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { CloseCurrentTab(); }, ID_CLOSE_TAB);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
+    Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(GetCurrentPage() != nullptr); },
+         ID_CLOSE_TAB);
+}
+
+ProjectPage *MainFrame::GetPage(std::size_t index) const
+{
+    return static_cast<ProjectPage *>(m_tabs->GetPage(index));
+}
+
+ProjectPage *MainFrame::GetCurrentPage() const
+{
+    const int selection = m_tabs->GetSelection();
+    return selection == wxNOT_FOUND ? nullptr : GetPage(selection);
+}
+
+void MainFrame::ChooseFolders()
+{
+    wxDirDialog dialog(this, "Choose one or more project folders", "",
+                       wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST | wxDD_MULTIPLE);
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+
+    wxArrayString chosen;
+    dialog.GetPaths(chosen);
+    std::vector<fs::path> folders;
+    for (const wxString &path : chosen)
+        folders.emplace_back(path.ToStdWstring());
+    OpenFolders(folders);
+}
+
+void MainFrame::OpenFolders(const std::vector<fs::path> &folders)
+{
+    const auto missing = AddTabs(folders);
+    SaveSession();
+    ReportMissing(missing);
+}
+
+std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
+{
+    std::vector<fs::path> missing;
+    wxWindowUpdateLocker lock(this);
+    for (const fs::path &folder : folders) {
+        std::error_code ec;
+        if (!fs::is_directory(folder, ec)) {
+            missing.push_back(folder);
+            continue;
+        }
+
+        std::size_t index = 0;
+        while (index < m_tabs->GetPageCount() && !GetPage(index)->GetProject().isSameFolder(folder))
+            ++index;
+        if (index < m_tabs->GetPageCount()) {
+            m_tabs->SetSelection(index);
+            continue;
+        }
+
+        core::Project project(folder);
+        const wxString name = project.name();
+        const wxString path = project.root().wstring();
+        m_tabs->AddPage(new ProjectPage(m_tabs, std::move(project)), name, true);
+        m_tabs->SetPageToolTip(m_tabs->GetPageCount() - 1, path);
+    }
+    UpdateView();
+    return missing;
+}
+
+void MainFrame::ReportMissing(const std::vector<fs::path> &missing)
+{
+    if (missing.empty())
+        return;
+    wxString names;
+    for (const fs::path &folder : missing)
+        names += (names.empty() ? "" : ", ") + wxString(folder.wstring());
+    SetStatusText("Folder not found: " + names);
+}
+
+void MainFrame::CloseCurrentTab()
+{
+    if (!GetCurrentPage())
+        return;
+    m_tabs->DeletePage(m_tabs->GetSelection());
+    OnTabClosed();
+}
+
+void MainFrame::OnTabClosed()
+{
+    UpdateView();
+    SaveSession();
+}
+
+void MainFrame::OnCloseWindow(wxCloseEvent &event)
+{
+    SaveSession();
+    event.Skip();
+}
+
+void MainFrame::UpdateView()
+{
+    const bool hasTabs = m_tabs->GetPageCount() > 0;
+    m_welcome->Show(!hasTabs);
+    m_tabs->Show(hasTabs);
+    m_tabs->GetParent()->Layout();
+    if (!hasTabs)
+        SetStatusText("");
+}
+
+void MainFrame::RestoreSession()
+{
+    const core::Session session = core::loadSession(m_sessionFile);
+    if (session.folders.empty())
+        return;
+
+    const auto missing = AddTabs(session.folders);
+    for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i) {
+        if (GetPage(i)->GetProject().isSameFolder(session.folders[session.active]))
+            m_tabs->SetSelection(i);
+    }
+    ReportMissing(missing);
+}
+
+void MainFrame::SaveSession()
+{
+    core::Session session;
+    for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i)
+        session.folders.push_back(GetPage(i)->GetProject().root());
+    if (m_tabs->GetSelection() != wxNOT_FOUND)
+        session.active = m_tabs->GetSelection();
+    try {
+        core::saveSession(m_sessionFile, session);
+    } catch (const std::runtime_error &error) {
+        SetStatusText(wxString("Open folders could not be remembered: ") + error.what());
+    }
+}
