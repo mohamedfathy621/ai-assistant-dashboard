@@ -11,14 +11,34 @@ V-0.0.2
 
 V-1.0.0
 7- should not depend on a sepcific agent provider
+A- the agent for now should be claud agent but works with a plan not a API key
 
-V-1.0.1
+    B- the app should have the option to read if claude code terminal cli is installed in the machine or not and if not should contain the option to install it and login to it
+
+    C- the app for now should inject prompts and use the results of this prompts to acheive it's targets
+
+    D- for the current version as a testing bench mark the app should have a way to generate bench marks using claude cli by injecting the instructions with a prompt
+
+    E- if claude needs further details or instuctions the app should display an input dialouge with the questions for the user one question at a time
+
+    Success metrics for this verison is
+        1- detect if claude code cli is installed on device (only if there is no better option to achive the target)
+
+        2- option to install claude code cli and login to it (only if there is no better option to achive the target)
+
+        3- ability to auto generate bench marks from instructions
+
+        4- ability to supplement claude with further instructions through pop up dialougs when claude is in need of further instructions
+
+    P.S if you have a better option than injecting prompts in claude code cli please give me suggestions
+
+V-1.1.0
 8- should contain a linked projects option for full stack projects
 
-V-1.0.2
+V-1.2.0
 9- should contain specific front end options
 
-V-1.0.3
+V-1.3.0
 10- should contain specific back end options
 
 flow - will take instructions text or an instruction file and has two options
