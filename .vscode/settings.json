@@ -1,0 +1,9 @@
+{
+  "cmake.cmakePath": "H:/Qt/Tools/CMake_64/bin/cmake.exe",
+  "cmake.useCMakePresets": "always",
+  "cmake.debugConfig": {
+    "MIMode": "gdb",
+    "miDebuggerPath": "H:/Qt/Tools/mingw1510_64/bin/gdb.exe"
+  },
+  "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+}

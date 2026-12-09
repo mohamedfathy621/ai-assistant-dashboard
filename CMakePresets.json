@@ -1,0 +1,32 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (wxWidgets, MinGW)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "environment": {
+        "PATH": "H:/Qt/Tools/mingw1510_64/bin;$penv{PATH}"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "H:/wxWidgets/3.3.4",
+        "CMAKE_C_COMPILER": "H:/Qt/Tools/mingw1510_64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "H:/Qt/Tools/mingw1510_64/bin/g++.exe",
+        "CMAKE_RC_COMPILER": "H:/Qt/Tools/mingw1510_64/bin/windres.exe",
+        "CMAKE_MAKE_PROGRAM": "H:/Qt/Tools/Ninja/ninja.exe"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" }
+  ],
+  "testPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
