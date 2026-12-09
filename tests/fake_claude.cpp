@@ -1,0 +1,162 @@
+// Stands in for claude.exe in the tests, so that they need no agent or account.
+// "mode.txt" next to the program selects what it does. Every prompt is recorded
+// in "calls.txt" next to it.
+
+#include <windows.h>
+
+#include <fcntl.h>
+#include <io.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string utf8(const std::wstring &text)
+{
+    const std::u8string result = fs::path(text).u8string();
+    return {result.begin(), result.end()};
+}
+
+std::string readFile(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::string reply(const std::string &output)
+{
+    return R"({"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":"",)"
+           R"("structured_output":)" + output + "}";
+}
+
+std::string failure(const std::string &fields)
+{
+    return R"({"type":"result","subtype":"success","is_error":true,"session_id":"session-1",)" + fields + "}";
+}
+
+int answerPrompt(const std::string &mode, const std::string &prompt)
+{
+    if (mode == "signed-out") {
+        std::cout << failure(R"("api_error_status":null,"api_error":"no_credential","result":"Not logged in")");
+        return 1;
+    }
+    if (mode == "limit") {
+        std::cout << failure(R"("api_error_status":429,"result":"You've hit your limit · resets 3pm")");
+        return 1;
+    }
+    if (mode == "offline") {
+        std::cout << failure(R"("api_error_status":null,"result":"Unable to connect. Check your internet connection")");
+        return 1;
+    }
+    if (mode == "old") {
+        std::cerr << "error: unknown option '--restricted'\n";
+        return 1;
+    }
+    if (mode == "garbage") {
+        std::cout << "Hello!";
+        return 0;
+    }
+    if (mode == "unstructured") {
+        std::cout << R"({"type":"result","is_error":false,"session_id":"session-1","result":"I cannot do that"})";
+        return 0;
+    }
+    if (mode == "slow")
+        Sleep(60000);
+
+    if (prompt.find("<feedback>") != std::string::npos)
+        std::cout << reply(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metric":"As you asked"}]})");
+    else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
+        std::cout << reply(R"({"questions":["Who will use the app?","Which languages should it support?"],"benchmarks":[]})");
+    else
+        std::cout << reply(R"({"questions":[],"benchmarks":[)"
+                           R"({"title":"Users can sign in","metric":"A new user signs in within one minute"},)"
+                           R"({"title":"صفحة المنتجات","metric":"Shows every product"}]})");
+    return 0;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv)
+{
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    const std::vector<std::wstring> arguments(argv + 1, argv + argc);
+    const std::wstring command = arguments.empty() ? L"" : arguments[0];
+
+    // For the tests of running programs.
+    if (command == L"echo") {
+        for (const std::wstring &argument : arguments)
+            std::cout << "[" << utf8(argument) << "]";
+        std::cout << "|" << std::string{std::istreambuf_iterator<char>(std::cin), {}};
+        std::cerr << "to stderr";
+        return 7;
+    }
+    if (command == L"variable") {
+        std::cout << (GetEnvironmentVariableW(arguments.at(1).c_str(), nullptr, 0) ? "set" : "missing");
+        return 0;
+    }
+    // Starts a copy of itself that holds the pipes open, then waits or ends.
+    if (command == L"child") {
+        std::wstring line = L"\"" + std::wstring(argv[0]) + L"\" sleep";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof startup;
+        PROCESS_INFORMATION info{};
+        CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &info);
+        if (arguments.size() > 1)
+            Sleep(60000);
+        return 0;
+    }
+    if (command == L"sleep") {
+        Sleep(60000);
+        return 0;
+    }
+
+    wchar_t self[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path folder = fs::path(self).parent_path();
+
+    // Stands in for the installer: install <target>, or fail without one.
+    if (command == L"install") {
+        if (arguments.size() < 2) {
+            std::cerr << "Failed to get latest version";
+            return 1;
+        }
+        Sleep(300);
+        fs::create_directories(fs::path(arguments[1]).parent_path());
+        fs::copy_file(self, arguments[1]);
+        std::ofstream(fs::path(arguments[1]).parent_path() / "mode.txt") << "signed-out";
+        return 0;
+    }
+
+    const std::string mode = readFile(folder / "mode.txt");
+    if (command == L"auth" && arguments.at(1) == L"login") {
+        if (mode != "refuse-login")
+            std::ofstream(folder / "mode.txt") << "ready";
+        return 0;
+    }
+    if (command == L"auth") {
+        if (mode == "broken") {
+            std::cerr << "Something is wrong";
+            return 3;
+        }
+        const bool out = mode == "signed-out" || mode == "refuse-login";
+        std::cout << (out ? R"({"loggedIn": false})" : R"({"loggedIn": true, "email": "someone"})");
+        return out;
+    }
+
+    const std::string prompt{std::istreambuf_iterator<char>(std::cin), {}};
+    std::ofstream calls(folder / "calls.txt", std::ios::binary | std::ios::app);
+    calls << "folder: " << utf8(fs::current_path().wstring()) << "\narguments:";
+    for (const std::wstring &argument : arguments)
+        calls << " [" << utf8(argument) << "]";
+    calls << "\nprompt: " << prompt << "\n====\n";
+    calls.close();
+    return answerPrompt(mode, prompt);
+}

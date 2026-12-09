@@ -67,6 +67,16 @@ std::string normaliseNewlines(std::string_view text)
 
 } // namespace
 
+std::string decodeText(std::string_view bytes)
+{
+    if (bytes.empty())
+        return {};
+    std::wstring wide;
+    if (!decode(bytes, CP_UTF8, wide) && !decode(bytes, CP_ACP, wide))
+        throw std::runtime_error("The text encoding is not supported.");
+    return normaliseNewlines(toUtf8(wide));
+}
+
 std::string readTextFile(const fs::path &file)
 {
     std::error_code ec;
@@ -90,15 +100,10 @@ std::string readTextFile(const fs::path &file)
         return normaliseNewlines(toUtf8(decodeUtf16(view.substr(2), true)));
     if (view.starts_with("\xEF\xBB\xBF"))
         view.remove_prefix(3);
-    if (view.empty())
-        return {};
     if (view.find('\0') != std::string_view::npos)
         throw std::runtime_error("This does not look like a text file.");
 
-    std::wstring wide;
-    if (!decode(view, CP_UTF8, wide) && !decode(view, CP_ACP, wide))
-        throw std::runtime_error("The text encoding of this file is not supported.");
-    return normaliseNewlines(toUtf8(wide));
+    return decodeText(view);
 }
 
 void writeTextFile(const fs::path &file, std::string_view text)

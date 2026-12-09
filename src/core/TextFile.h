@@ -6,7 +6,11 @@
 
 namespace core {
 
-// Both functions throw std::runtime_error with a readable message on failure.
+// Converts UTF-8 or Windows system code page text to UTF-8 with "\n" endings.
+// Throws std::runtime_error if it is neither.
+std::string decodeText(std::string_view bytes);
+
+// Both file functions throw std::runtime_error with a readable message on failure.
 
 // Reads a text file as UTF-8 with "\n" line endings. Understands UTF-8, UTF-16
 // and, for older files, the Windows system code page. Rejects binary files.
