@@ -46,9 +46,11 @@ Everything is saved inside the project, where agents can read it too:
 
 Each benchmark row expands to show its success metrics, each with a **Met** box, and can
 be collapsed again. A benchmark can only be marked done once all its metrics are met, and
-a metric that is no longer met clears its checks. In **Add...** and **Edit...**, write
-the metrics one per line. Files from earlier versions, which had one `metric` per
-benchmark, are read with that metric not yet met.
+a metric that is no longer met clears its checks. In **Add...** and **Edit...**, the
+metrics are a table: **Add** adds a row to type in, and rows can be removed or
+moved up and down. A metric keeps its **Met** state unless its text is changed, and empty
+rows are left out. Files from earlier versions, which had one `metric` per benchmark, are
+read with that metric not yet met.
 
 The list of open folders is kept in `%APPDATA%\AI Assistant Dashboard\session.txt`, and
 the chosen agent, each agent's model and whether the agent log is shown in
@@ -72,6 +74,19 @@ left with what the agent does while it works: when it starts and with which mode
 file it reads, what it says, and how it finished. **Show raw output** shows the agent
 program's output exactly as it printed it instead. The log is only for reading: you
 cannot send anything to the agent from it. It starts empty each time the app opens.
+
+While the agent works, the rest of the window is disabled but the log stays usable, and
+its **Stop** button (like the one in the progress window) ends what the agent is doing;
+the log then says "Stopped." Closing the app while the agent works asks first.
+
+Above the log, two bars show how much of the chosen agent's plan is used, with when each
+limit resets: for Claude Code its 5-hour session and weekly limits, for Antigravity the
+limits it reports (if there is only one, the second bar says so). A bar turns amber from
+75% and red from 90%. Usage is checked when the log opens, when you choose another agent,
+after the agent works, every 5 minutes while the log is shown, and with the refresh
+button next to the bars. Checking uses none of the plan: Claude Code answers `/usage`
+itself without saving a conversation, and Antigravity runs `agy usage`. If usage cannot
+be read, the bars say so; hold the mouse over them for the reason.
 
 Press **Generate...** to get suggestions. The agent may ask questions first. You then
 choose which suggestions to add, or describe what to change. Nothing is saved until you
