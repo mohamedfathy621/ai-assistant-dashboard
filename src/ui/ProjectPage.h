@@ -55,6 +55,9 @@ public:
     bool GenerateFromPlan(const core::Plan &plan);
     // Lets the agent write test files for a plan. Returns true if any were written.
     bool WriteTests(const core::Plan &plan);
+    // Runs a plan's tests, after showing their commands and asking, and marks
+    // the metrics they check as met or not. Returns true if they ran.
+    bool RunTests(const core::Plan &plan);
     // Asks first. Returns true if the plan was deleted.
     bool DeletePlan(const core::Plan &plan);
 

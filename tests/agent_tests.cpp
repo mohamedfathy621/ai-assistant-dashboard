@@ -6,6 +6,7 @@
 #include "core/PlanGenerator.h"
 #include "core/Plans.h"
 #include "core/Process.h"
+#include "core/TestRunner.h"
 #include "core/TestWriter.h"
 #include "core/TextFile.h"
 
@@ -532,6 +533,64 @@ void testWritingTests(const fs::path &fake, const fs::path &dir)
     }
 }
 
+void testRunningTests(const fs::path &dir)
+{
+    const fs::path root = dir / L"run \x0645 tests";
+    fs::create_directories(root / "tests");
+    const core::Project project(root);
+    for (const char *name : {"pass.cmd", "fail.cmd", "quoted.cmd", "slow.cmd"})
+        core::writeTextFile(root / "tests" / name, "rem");
+    core::Plan plan;
+    plan.version = {1, 0, 0};
+    plan.tests = {
+        {"tests/pass.cmd", "echo passing & if exist tests\\pass.cmd (exit 0) else (exit 1)", {{"b-1", "First"}, {"b-2", "Shared"}}},
+        {"tests/fail.cmd", "echo failing 1>&2 & exit 3", {{"b-2", "Shared"}, {"b-2", "Only failed"}}},
+        {"tests/quoted.cmd", R"(if "a b"=="a b" (exit 0) else (exit 1))", {{"b-3", "Quoted"}}},
+        {"tests/gone.cmd", "exit 0", {{"b-1", "Missing file"}}},
+        {"tests/slow.cmd", "ping -n 30 127.0.0.1 >nul", {{"b-3", "Slow"}}},
+        {"../outside.cmd", "exit 0", {{"b-1", "Outside"}}},
+    };
+    core::AgentLog log;
+    const auto results = core::runTests(project, plan, &log, {}, std::chrono::seconds(3));
+    using Outcome = core::TestResult::Outcome;
+    CHECK(results.size() == 6);
+    CHECK(results.at(0).outcome == Outcome::Passed);
+    CHECK(results.at(1).outcome == Outcome::Failed && results.at(1).exitCode == 3);
+    CHECK(results.at(2).outcome == Outcome::Passed); // the command reaches cmd.exe as it was written
+    CHECK(results.at(3).outcome == Outcome::Missing);
+    CHECK(results.at(4).outcome == Outcome::Failed && !results.at(4).problem.empty()); // too slow
+    CHECK(results.at(5).outcome == Outcome::Missing);
+    std::string raw, info, errors;
+    for (const core::LogEntry &entry : log.entries())
+        (entry.kind == core::LogKind::Raw ? raw : entry.kind == core::LogKind::Error ? errors : info) += entry.text + "\n";
+    CHECK(contains(raw, "passing") && contains(raw, "failing")); // in the project folder, or it would fail
+    CHECK(contains(info, "Running tests/pass.cmd: echo passing") && contains(info, "tests/pass.cmd passed in"));
+    CHECK(contains(errors, "tests/fail.cmd failed, with exit code 3") && contains(errors, "tests/gone.cmd is missing"));
+
+    // Met only where every test that checks a metric passed.
+    core::BenchmarkTable table{false, {{"One", {{"First"}, {"Missing file", true}, {"Other", true}}, false},
+                                       {"Two", {{"Shared", true}, {"Only failed", true}}, true},
+                                       {"Three", {{"Quoted"}, {"Slow", true}}}}};
+    table.benchmarks.at(0).id = "b-1";
+    table.benchmarks.at(1).id = "b-2";
+    table.benchmarks.at(2).id = "b-3";
+    const auto changes = core::applyResults(table, results);
+    const auto &rows = table.benchmarks;
+    CHECK(rows.at(0).metrics.at(0).met && rows.at(0).metrics.at(1).met && rows.at(0).metrics.at(2).met);
+    CHECK(!rows.at(1).metrics.at(0).met && !rows.at(1).metrics.at(1).met && !rows.at(1).done);
+    CHECK(rows.at(2).metrics.at(0).met && !rows.at(2).metrics.at(1).met);
+    CHECK(changes.size() == 5 && changes.at(0).benchmark == "One" && changes.at(0).met);
+    // A version that is done is not changed.
+    core::BenchmarkTable done{true, {{"Two", {{"Shared", true}}, true, true, true}}};
+    done.benchmarks.at(0).id = "b-2";
+    CHECK(core::applyResults(done, results).size() == 1 && done.benchmarks.at(0).metrics.at(0).met);
+
+    // Stopping ends the running command.
+    core::Plan slow;
+    slow.tests = {plan.tests.at(4)};
+    CHECK(cancels([&](std::stop_token stop) { core::runTests(project, slow, nullptr, stop); }));
+}
+
 } // namespace
 
 int wmain(int, wchar_t **argv)
@@ -542,6 +601,7 @@ int wmain(int, wchar_t **argv)
     fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "claude.exe", fake);
     testTimes();
     testTestPaths();
+    testRunningTests(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

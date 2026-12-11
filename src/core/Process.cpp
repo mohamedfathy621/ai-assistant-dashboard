@@ -140,6 +140,8 @@ ProcessResult runProcess(const std::filesystem::path &program, const std::vector
     appendArgument(commandLine, program.wstring());
     for (const std::wstring &argument : arguments)
         appendArgument(commandLine, argument);
+    if (!options.rawArguments.empty())
+        commandLine += L" " + options.rawArguments;
     std::wstring environment = environmentWithout(options.removedVariables);
 
     const Handle job(CreateJobObjectW(nullptr, nullptr));

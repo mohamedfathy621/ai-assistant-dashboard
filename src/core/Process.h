@@ -15,6 +15,9 @@ struct ProcessOptions {
     std::string input;            // sent to the program's standard input
     std::vector<std::wstring> removedVariables; // environment variables to hide from it
     std::chrono::milliseconds timeout{0};       // 0 = no limit
+    // Added to the command line as it is, after the arguments, for programs
+    // such as cmd.exe that read it their own way.
+    std::wstring rawArguments;
     // Run in a console window of its own, for programs the user talks to
     // directly. Nothing is sent or captured.
     bool ownConsole = false;

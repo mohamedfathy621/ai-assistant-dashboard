@@ -48,8 +48,8 @@ struct Plan {
     std::vector<PlannedBenchmark> benchmarks;
     std::vector<PlanTest> tests;
     long long created = 0; // milliseconds since 1970, set when first saved
-    std::string text;  // Markdown
-    std::string error; // why its details could not be read, or empty
+    std::string text{};  // Markdown
+    std::string error{}; // why its details could not be read, or empty
 
     bool operator==(const Plan &) const = default;
 };

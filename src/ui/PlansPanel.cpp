@@ -42,6 +42,9 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_writeTests = new wxButton(this, wxID_ANY, "Write Tests...");
     m_writeTests->SetName("plan-write-tests");
     m_writeTests->SetToolTip("Let the agent write test files that check the plan's success metrics");
+    m_runTests = new wxButton(this, wxID_ANY, "Run Tests");
+    m_runTests->SetName("plan-run-tests");
+    m_runTests->SetToolTip("Run the plan's tests, and mark the metrics they check as met or not");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_delete->SetName("delete-plan");
 
@@ -50,7 +53,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     header->AddStretchSpacer();
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES); // buttons keep their size
-    for (wxButton *button : {m_open, m_details, m_generate, m_writeTests, m_delete})
+    for (wxButton *button : {m_open, m_details, m_generate, m_writeTests, m_runTests, m_delete})
         buttons->Add(button, wxSizerFlags().Border(wxRIGHT | wxBOTTOM, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -79,6 +82,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ShowDetails(); });
     m_generate->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { GenerateBenchmarks(); });
     m_writeTests->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { WriteTests(); });
+    m_runTests->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { RunTests(); });
     m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeleteSelected(); });
     Reload();
 }
@@ -126,6 +130,8 @@ void PlansPanel::Reload()
         else
             status = core::checkPlan(plan, file.table(plan.version)).summary();
         const wxString scope = plan.allBenchmarks ? wxString("All") : wxString::Format("%zu", plan.benchmarks.size());
+        if (!plan.tests.empty())
+            status += wxString::Format(" \u00B7 %zu test%s", plan.tests.size(), plan.tests.size() == 1 ? "" : "s");
         m_list->AppendItem({wxVariant(wxString::FromUTF8(plan.title)), wxVariant(plan.version.toString()),
                             wxVariant(scope), wxVariant(status)});
         m_statuses.push_back(status);
@@ -170,6 +176,7 @@ void PlansPanel::UpdateButtons()
     m_open->Enable(selected);
     m_details->Enable(selected);
     m_writeTests->Enable(selected && m_plans[*GetSelection()].error.empty());
+    m_runTests->Enable(selected && !m_plans[*GetSelection()].tests.empty());
     // Not for a version that is done, whose benchmarks are locked.
     const auto row = GetSelection();
     m_generate->Enable(selected && m_page->GetBenchmarkFile().error().empty() &&
@@ -210,6 +217,14 @@ void PlansPanel::WriteTests()
     if (const auto row = GetSelection(); row && m_page) {
         const core::Plan plan = m_plans[*row];
         m_page->WriteTests(plan);
+    }
+}
+
+void PlansPanel::RunTests()
+{
+    if (const auto row = GetSelection(); row && m_page) {
+        const core::Plan plan = m_plans[*row];
+        m_page->RunTests(plan);
     }
 }
 

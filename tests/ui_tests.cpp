@@ -27,6 +27,7 @@
 #include <wx/init.h>
 #include <wx/menu.h>
 #include <wx/modalhook.h>
+#include <wx/msgdlg.h>
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
@@ -1247,6 +1248,48 @@ void testPlansPanel(const fs::path &dir)
     dialogs.Expect(wxID_YES); // discard
     click(writeTests);
     CHECK(!fs::exists(oneRoot / "tests" / "more_test.py"));
+
+    // Running a plan's tests shows their commands first, then marks the
+    // metrics they check, and says what happened.
+    {
+        core::writeTextFile(oneRoot / "tests" / "fail_test.cmd", "rem");
+        core::PlanStore store(frame->GetPage(0)->GetProject());
+        core::Plan withTests = store.plans().at(0);
+        const auto &benchmarks = frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks;
+        withTests.tests = {{"tests/shop_test.py", "exit 0", {{shopId, "Lists products"}}},
+                           {"tests/fail_test.cmd", "exit 1", {{benchmarks.back().id, "Mail arrives"}}},
+                           {"tests/gone_test.py", "exit 0", {}}};
+        store.save(withTests);
+        frame->GetPage(0)->RefreshFromDisk();
+    }
+    plans->Select(0);
+    CHECK(plans->GetStatus(0).EndsWith(wxString::FromUTF8("\xC2\xB7 3 tests")));
+    auto *runTests = find<wxButton>(plans, "plan-run-tests");
+    CHECK(runTests->IsEnabled());
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetExtendedMessage().Contains("tests/fail_test.cmd:\n    exit 1"));
+        return wxID_NO;
+    });
+    click(runTests);
+    CHECK(!frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks.at(0).metrics.at(0).met);
+    dialogs.Expect(wxID_YES);
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *summary = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(summary && summary->GetMessage() == "1 of 3 tests passed.");
+        CHECK(summary->GetExtendedMessage().Contains("Met:\nShop, edited: Lists products"));
+        CHECK(summary->GetExtendedMessage().Contains("Not met:\nPassword reset: Mail arrives"));
+        CHECK(summary->GetExtendedMessage().Contains("Not run:\ntests/gone_test.py"));
+        return wxID_OK;
+    });
+    click(runTests);
+    {
+        const auto &rows = frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks;
+        CHECK(rows.at(0).metrics.at(0).met && !rows.back().metrics.at(0).met);
+    }
+    CHECK(std::any_of(g_log.entries().begin(), g_log.entries().end(), [](const core::LogEntry &entry) {
+        return entry.text.starts_with("tests/fail_test.cmd failed, with exit code 1");
+    }));
     g_agent.state = core::AgentState::NotInstalled;
 
     // Deleting asks first.

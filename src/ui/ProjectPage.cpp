@@ -1,10 +1,14 @@
 #include "ui/ProjectPage.h"
 
+#include "core/TestRunner.h"
+#include "ui/AgentBar.h"
+
 #include "ui/BenchmarkPanel.h"
 #include "ui/FolderTree.h"
 #include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
+#include "ui/WorkDialog.h"
 #include "ui/WriteTests.h"
 
 #include <wx/splitter.h>
@@ -273,6 +277,90 @@ bool ProjectPage::WriteTests(const core::Plan &plan)
                                       benchmarks, m_allowReading);
     PlansChanged(); // files may have been written even if the plan was not saved
     return written;
+}
+
+bool ProjectPage::RunTests(const core::Plan &plan)
+{
+    const wxString title = "Run tests";
+    if (plan.tests.empty())
+        return false;
+    // The commands may have been changed since they were reviewed, by hand or by
+    // another program: show them every time.
+    wxString commands;
+    for (const core::PlanTest &test : plan.tests)
+        commands += wxString::FromUTF8(test.file) + ":\n    " + wxString::FromUTF8(test.command) + "\n";
+    wxMessageDialog ask(this,
+                        wxString::Format("Run the %zu test%s of the plan \"%s\"?", plan.tests.size(),
+                                         plan.tests.size() == 1 ? "" : "s", wxString::FromUTF8(plan.title)),
+                        title, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    ask.SetExtendedMessage(commands + "\nThese commands run in " + wxString(m_project.root().wstring()) +
+                           ", one after another, and can do anything a program you start can do. Only run commands "
+                           "you trust.");
+    ask.SetYesNoLabels("Run Tests", "Cancel");
+    if (ask.ShowModal() != wxID_YES)
+        return false;
+
+    core::AgentLog *log = m_agentBar.GetAgent().log();
+    if (log)
+        log->write(core::LogKind::Info, "Running the tests of the plan \"" + plan.title + "\".");
+    std::vector<core::TestResult> results;
+    try {
+        if (!RunWithProgress(this, title, "Running the tests of \"" + wxString::FromUTF8(plan.title) + "\"...",
+                             [&](std::stop_token stop) { results = core::runTests(m_project, plan, log, stop); }))
+            return false; // stopped
+    } catch (const std::exception &error) {
+        wxMessageDialog(this, wxString("The tests could not be run. ") + wxString::FromUTF8(error.what()), title,
+                        wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+
+    // Mark the metrics in the benchmarks as they are now.
+    m_file.refresh();
+    core::BenchmarkTable table = m_file.table(plan.version);
+    const auto changes = core::applyResults(table, results);
+    wxString saveProblem;
+    if (!table.done && !changes.empty()) {
+        try {
+            m_file.save(plan.version, table);
+        } catch (const std::exception &error) {
+            saveProblem = wxString("The benchmarks were not updated. ") + wxString::FromUTF8(error.what());
+            m_file.refresh();
+        }
+    }
+    m_benchmarks->Reload();
+    UpdateVersionList();
+    PlansChanged();
+
+    std::size_t passed = 0;
+    wxString notRun;
+    for (const core::TestResult &result : results) {
+        passed += result.outcome == core::TestResult::Outcome::Passed;
+        if (result.outcome == core::TestResult::Outcome::Missing || result.outcome == core::TestResult::Outcome::NotRun)
+            notRun += "\n" + wxString::FromUTF8(result.test.file) + ": " + wxString::FromUTF8(result.problem);
+    }
+    wxString met, notMet;
+    for (const core::MetricChange &change : changes)
+        (change.met ? met : notMet) += "\n" + wxString::FromUTF8(change.benchmark + ": " + change.metric);
+    wxString details;
+    if (!met.empty())
+        details += "Met:" + met + "\n\n";
+    if (!notMet.empty())
+        details += "Not met:" + notMet + "\n\n";
+    if (!notRun.empty())
+        details += "Not run:" + notRun + "\n\n";
+    if (table.done && !changes.empty())
+        details += "The version is done, so its benchmarks were not changed.\n\n";
+    if (!saveProblem.empty())
+        details += saveProblem + "\n\n";
+    details += "The output of each test is in the Agent Log, under Show raw output.";
+    wxMessageDialog summary(this,
+                            wxString::Format("%zu of %zu test%s passed.", passed, results.size(),
+                                             results.size() == 1 ? "" : "s"),
+                            title, wxOK | (passed == results.size() ? wxICON_INFORMATION : wxICON_WARNING));
+    summary.SetExtendedMessage(details);
+    summary.ShowModal();
+    return true;
 }
 
 void ProjectPage::PlansChanged()

@@ -18,6 +18,7 @@ add_library(dashboard_core STATIC
     src/core/CommandLineAgent.cpp
     src/core/PlanGenerator.cpp
     src/core/Plans.cpp
+    src/core/TestRunner.cpp
     src/core/TestWriter.cpp
     src/core/Process.cpp
     src/core/Project.cpp
