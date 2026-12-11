@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -22,9 +23,22 @@ BenchmarkTable parseTable(const Json &json)
         for (const Json &item : list) {
             Benchmark benchmark;
             benchmark.title = item.at("title").get<std::string>();
-            benchmark.metric = item.value("metric", std::string());
+            if (item.contains("metrics")) {
+                const Json &metrics = item.at("metrics");
+                if (!metrics.is_array())
+                    throw std::runtime_error("\"metrics\" must be a list.");
+                for (const Json &metric : metrics) {
+                    if (metric.is_string())
+                        benchmark.metrics.push_back({metric.get<std::string>()});
+                    else
+                        benchmark.metrics.push_back({metric.at("text").get<std::string>(), metric.value("met", false)});
+                }
+            } else if (const std::string metric = item.value("metric", std::string()); !metric.empty()) {
+                // Version 1.0.2 and earlier kept one metric as text.
+                benchmark.metrics.push_back({metric});
+            }
             // Keep the order of the checks even if the file was edited by hand.
-            benchmark.done = item.value("done", false);
+            benchmark.done = item.value("done", false) && benchmark.metricsMet();
             benchmark.reviewed = benchmark.done && item.value("reviewed", false);
             benchmark.merged = benchmark.reviewed && item.value("merged", false);
             table.benchmarks.push_back(std::move(benchmark));
@@ -60,6 +74,11 @@ struct BenchmarkFile::Document {
     Json json = Json::object();
 };
 
+bool Benchmark::metricsMet() const
+{
+    return std::all_of(metrics.begin(), metrics.end(), [](const Metric &metric) { return metric.met; });
+}
+
 bool Benchmark::has(Check check) const
 {
     switch (check) {
@@ -75,7 +94,17 @@ bool Benchmark::has(Check check) const
 
 bool Benchmark::canChange(Check check) const
 {
-    return check == Check::Done || (check == Check::Reviewed ? done : reviewed);
+    if (has(check))
+        return true;
+    switch (check) {
+    case Check::Done:
+        return metricsMet();
+    case Check::Reviewed:
+        return done;
+    case Check::Merged:
+        return reviewed;
+    }
+    return false;
 }
 
 void Benchmark::set(Check check, bool value)
@@ -95,6 +124,41 @@ void Benchmark::set(Check check, bool value)
     }
     reviewed = reviewed && done;
     merged = merged && reviewed;
+}
+
+void Benchmark::setMet(std::size_t metric, bool value)
+{
+    if (metric >= metrics.size())
+        return;
+    metrics[metric].met = value;
+    if (!value)
+        set(Check::Done, false);
+}
+
+std::string metricsText(const std::vector<Metric> &metrics)
+{
+    std::string text;
+    for (const Metric &metric : metrics)
+        text += (text.empty() ? "" : "\n") + metric.text;
+    return text;
+}
+
+std::vector<Metric> metricsFromText(const std::string &text, const std::vector<Metric> &before)
+{
+    std::vector<Metric> metrics;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        const std::size_t end = std::min(text.find('\n', start), text.size());
+        std::string line = text.substr(start, end - start);
+        const auto first = line.find_first_not_of(" \t\r");
+        line = first == std::string::npos ? "" : line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
+        if (!line.empty()) {
+            const auto old = std::find_if(before.begin(), before.end(), [&](const Metric &m) { return m.text == line; });
+            metrics.push_back({line, old != before.end() && old->met});
+        }
+        start = end + 1;
+    }
+    return metrics;
 }
 
 std::size_t BenchmarkTable::checksMade() const
@@ -178,8 +242,11 @@ void BenchmarkFile::save(const Version &version, const BenchmarkTable &table)
 
     Json list = Json::array();
     for (const Benchmark &benchmark : table.benchmarks) {
+        Json metrics = Json::array();
+        for (const Metric &metric : benchmark.metrics)
+            metrics.push_back({{"text", metric.text}, {"met", metric.met}});
         list.push_back({{"title", benchmark.title},
-                        {"metric", benchmark.metric},
+                        {"metrics", std::move(metrics)},
                         {"done", benchmark.done},
                         {"reviewed", benchmark.reviewed},
                         {"merged", benchmark.merged}});

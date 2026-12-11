@@ -138,7 +138,7 @@ void testSession(const fs::path &dir)
 void testChecks()
 {
     using core::Check;
-    core::Benchmark benchmark{"Login", ""};
+    core::Benchmark benchmark{"Login", {}};
     benchmark.set(Check::Merged, true);
     benchmark.set(Check::Reviewed, true);
     CHECK(!benchmark.reviewed && !benchmark.merged);
@@ -156,6 +156,35 @@ void testChecks()
     table.benchmarks.push_back(benchmark);
     CHECK(!table.allMet());
     CHECK(table.checksMade() == 3 && table.checksTotal() == 6);
+
+    // Done waits for every metric to be met.
+    core::Benchmark measured{"Shop", {{"Lists products"}, {"Takes payment", true}}};
+    CHECK(!measured.metricsMet() && !measured.canChange(Check::Done));
+    measured.set(Check::Done, true);
+    CHECK(!measured.done);
+    measured.setMet(0, true);
+    CHECK(measured.metricsMet() && measured.canChange(Check::Done));
+    measured.set(Check::Done, true);
+    measured.set(Check::Reviewed, true);
+    measured.set(Check::Merged, true);
+    CHECK(measured.merged);
+    // A metric that is no longer met clears every check.
+    measured.setMet(1, false);
+    CHECK(!measured.done && !measured.reviewed && !measured.merged);
+    CHECK(!measured.metrics.at(1).met && measured.metrics.at(0).met);
+    measured.setMet(5, true); // no such metric
+    CHECK(measured.metrics.size() == 2);
+}
+
+void testMetricsText()
+{
+    const std::vector<core::Metric> before = {{"Lists products", true}, {"Takes payment"}};
+    CHECK(core::metricsText(before) == "Lists products\nTakes payment");
+    CHECK(core::metricsText({}).empty());
+    const auto after = core::metricsFromText("  Lists products \r\n\n\nShips abroad\nTakes payment", before);
+    CHECK((after == std::vector<core::Metric>{{"Lists products", true}, {"Ships abroad"}, {"Takes payment"}}));
+    CHECK(core::metricsFromText(" \n ", before).empty());
+    CHECK(core::metricsFromText("", {}).empty());
 }
 
 void testBenchmarkFile(const fs::path &dir)
@@ -170,8 +199,8 @@ void testBenchmarkFile(const fs::path &dir)
     CHECK(file.versions().empty());
     CHECK(fs::is_empty(root));
 
-    const core::BenchmarkTable first{true, {{kArabic, "All \"tests\" pass", true, true, true}}};
-    const core::BenchmarkTable second{false, {{"b", "", true, false, false}, {"c", "m"}}};
+    const core::BenchmarkTable first{true, {{kArabic, {{"All \"tests\" pass", true}}, true, true, true}}};
+    const core::BenchmarkTable second{false, {{"b", {}, true, false, false}, {"c", {{"m", true}, {"n"}}}}};
     file.save({0, 0, 2}, second);
     file.save({0, 0, 1}, first);
     const core::BenchmarkFile reread(project);
@@ -202,11 +231,38 @@ void testBenchmarkFile(const fs::path &dir)
     CHECK(core::readTextFile(path).find("keep me") != std::string::npos);
     CHECK(core::readTextFile(path).find("\"extra\": 5") != std::string::npos);
 
+    // Version 1.0.2 kept one metric as text; it becomes one metric, not met.
+    // Metrics may also be plain text. Done needs every metric to be met.
+    writeBytes(path, R"({"versions": {"V-0.0.1": {"benchmarks": [
+        {"title": "old", "metric": "It works", "done": true},
+        {"title": "new", "metrics": ["Plain", {"text": "Met", "met": true}], "done": true},
+        {"title": "met", "metrics": [{"text": "Yes", "met": true}], "done": true}]}}})");
+    CHECK(file.refresh());
+    {
+        const auto rows = file.table({0, 0, 1}).benchmarks;
+        CHECK(rows.size() == 3);
+        const auto &old = rows.at(0).metrics;
+        CHECK(old.size() == 1 && old.at(0).text == "It works" && !old.at(0).met && !rows.at(0).done);
+        const auto &mixed = rows.at(1).metrics;
+        CHECK(mixed.size() == 2 && mixed.at(0).text == "Plain" && !mixed.at(0).met);
+        CHECK(mixed.at(1).text == "Met" && mixed.at(1).met && !rows.at(1).done);
+        CHECK(rows.at(2).done);
+    }
+    file.save({0, 0, 1}, first);
+    CHECK(core::readTextFile(path).find("\"metric\":") == std::string::npos);
+    CHECK(core::readTextFile(path).find("\"metrics\": [") != std::string::npos);
+    writeBytes(path, edited);
+    CHECK(file.refresh());
+
     // A damaged file is reported and left alone, and can be repaired.
-    for (const char *bad : {"", "{", "[]", R"({"versions": []})", R"({"versions": {"one": {}}})",
+    const char *const damaged[] = {"", "{", "[]", R"({"versions": []})", R"({"versions": {"one": {}}})",
                             R"({"versions": {"V-0.0.1": {"benchmarks": [{}]}}})",
                             R"({"versions": {"V-0.0.1": {"benchmarks": [{"title": "x", "done": "yes"}]}}})",
-                            R"({"versions": {"V-0.0.1": 5}})"}) {
+                            R"({"versions": {"V-0.0.1": 5}})",
+                            R"({"versions": {"V-0.0.1": {"benchmarks": [{"title": "x", "metrics": "m"}]}}})",
+                            R"({"versions": {"V-0.0.1": {"benchmarks": [{"title": "x", "metrics": [{"met": true}]}]}}})",
+                            R"({"versions": {"V-0.0.1": {"benchmarks": [{"title": "x", "metrics": [5]}]}}})"};
+    for (const char *bad : damaged) {
         writeBytes(path, bad);
         CHECK(file.refresh());
         CHECK(!file.error().empty());
@@ -281,6 +337,7 @@ int main()
     testProject(dir);
     testSession(dir);
     testChecks();
+    testMetricsText();
     testBenchmarkFile(dir);
     testSettings(dir);
     testAgentLog();

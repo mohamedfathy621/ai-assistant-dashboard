@@ -23,7 +23,7 @@ public:
         : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
     {
         m_title = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(benchmark.title));
-        m_metric = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(benchmark.metric));
+        m_metric = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(core::metricsText(benchmark.metrics)));
         m_title->SetMinSize(FromDIP(wxSize(420, -1)));
 
         const auto label = wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
@@ -45,7 +45,7 @@ public:
     void Apply(core::Benchmark &benchmark) const
     {
         benchmark.title = Text(m_title);
-        benchmark.metric = Text(m_metric);
+        benchmark.metrics = core::metricsFromText(Text(m_metric), benchmark.metrics);
     }
 
 private:
@@ -72,7 +72,7 @@ public:
         if (column == kTitle)
             value = wxString::FromUTF8(benchmark.title);
         else if (column == kMetric)
-            value = wxString::FromUTF8(benchmark.metric);
+            value = wxString::FromUTF8(core::metricsText(benchmark.metrics));
         else
             value = benchmark.has(checkOf(column));
     }

@@ -142,7 +142,7 @@ public:
             title->SetLabelText(wxString::FromUTF8(review.benchmarks[i].title));
             title->Wrap(FromDIP(kWidth));
             auto *metric = new wxStaticText(list, wxID_ANY, "");
-            metric->SetLabelText(wxString::FromUTF8(review.benchmarks[i].metric));
+            metric->SetLabelText(wxString::FromUTF8(core::metricsText(review.benchmarks[i].metrics)));
             metric->Wrap(FromDIP(kWidth));
             rows->Add(check, wxSizerFlags().Border(wxLEFT | wxTOP, FromDIP(8)));
             rows->Add(title, wxSizerFlags().Border(wxTOP, FromDIP(8)));

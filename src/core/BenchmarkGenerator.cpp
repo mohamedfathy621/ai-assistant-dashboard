@@ -43,7 +43,7 @@ std::string listOf(const std::vector<Benchmark> &benchmarks)
 {
     Json list = Json::array();
     for (const Benchmark &benchmark : benchmarks)
-        list.push_back({{"title", benchmark.title}, {"metric", benchmark.metric}});
+        list.push_back({{"title", benchmark.title}, {"metric", metricsText(benchmark.metrics)}});
     return list.dump(1);
 }
 
@@ -59,7 +59,7 @@ Proposal parse(const std::string &text)
         for (const Json &item : json.at("benchmarks")) {
             Benchmark benchmark;
             benchmark.title = trimmed(item.at("title").get<std::string>());
-            benchmark.metric = trimmed(item.at("metric").get<std::string>());
+            benchmark.metrics = metricsFromText(item.at("metric").get<std::string>(), {});
             if (!benchmark.title.empty())
                 proposal.benchmarks.push_back(std::move(benchmark));
         }

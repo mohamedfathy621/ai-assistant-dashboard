@@ -14,21 +14,40 @@ namespace core {
 // The checks are made in this order.
 enum class Check { Done, Reviewed, Merged };
 
+// One way to tell that a benchmark has been met.
+struct Metric {
+    std::string text;
+    bool met = false;
+
+    bool operator==(const Metric &) const = default;
+};
+
 struct Benchmark {
     std::string title;
-    std::string metric; // how to tell that it has been met; may be empty
+    std::vector<Metric> metrics; // may be empty
     bool done = false;
     bool reviewed = false;
     bool merged = false;
 
     bool operator==(const Benchmark &) const = default;
 
+    // True if every metric is met, or there are none.
+    bool metricsMet() const;
     bool has(Check check) const;
-    // False while an earlier check is still missing.
+    // False while an earlier check is still missing, and Done also waits for
+    // every metric to be met. A check that is made can always be cleared.
     bool canChange(Check check) const;
     // Clearing a check also clears the ones after it.
     void set(Check check, bool value);
+    // A metric that is no longer met also clears Done and the checks after it.
+    void setMet(std::size_t metric, bool value);
 };
+
+// Metrics as text, one per line, for editing.
+std::string metricsText(const std::vector<Metric> &metrics);
+// The lines of text as metrics, without empty lines. A line that was already a
+// metric keeps whether it is met.
+std::vector<Metric> metricsFromText(const std::string &text, const std::vector<Metric> &before);
 
 // The benchmark table of one version.
 struct BenchmarkTable {

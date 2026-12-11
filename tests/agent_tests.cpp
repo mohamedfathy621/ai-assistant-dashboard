@@ -207,7 +207,7 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
     core::BenchmarkGenerator closed(claude, project, false);
-    auto proposal = closed.start("Build \"a shop\"", {{"Existing one", "m"}}, {});
+    auto proposal = closed.start("Build \"a shop\"", {{"Existing one", {{"m"}}}}, {});
     CHECK(proposal.questions.size() == 2 && proposal.benchmarks.empty());
     proposal = closed.answer({{"Who will use the app?", "Students"}, {"Which languages?", " "}}, {});
     CHECK(proposal.questions.empty() && proposal.benchmarks.size() == 2);
@@ -282,7 +282,7 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
     core::BenchmarkGenerator closed(agy, project, false);
-    auto proposal = closed.start("Build \"a shop\" \xD9\x85", {{"Existing one", "m"}}, {});
+    auto proposal = closed.start("Build \"a shop\" \xD9\x85", {{"Existing one", {{"m"}}}}, {});
     CHECK(proposal.questions.size() == 2 && proposal.benchmarks.empty());
     proposal = closed.answer({{"Who will use the app?", "Students"}, {"Which languages?", " "}}, {});
     CHECK(proposal.questions.empty() && proposal.benchmarks.size() == 2);

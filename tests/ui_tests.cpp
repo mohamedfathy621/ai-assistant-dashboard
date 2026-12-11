@@ -270,8 +270,8 @@ void testBenchmarks(const fs::path &dir)
     CHECK(!page->CanStartVersion());
 
     // Every change is saved at once, and checks go in order.
-    panel->Add({"one", "metric"});
-    panel->Add({"two", ""});
+    panel->Add({"one", {{"metric", true}}});
+    panel->Add({"two", {}});
     panel->SetCheck(0, Check::Reviewed, true);
     CHECK(saved({0, 0, 1}).checksMade() == 0);
     panel->SetCheck(0, Check::Done, true);
@@ -297,7 +297,7 @@ void testBenchmarks(const fs::path &dir)
 
     // A version that is done is locked until it is reopened.
     panel->SetCheck(0, Check::Done, false);
-    panel->Add({"late", ""});
+    panel->Add({"late", {}});
     panel->Delete(0);
     CHECK(saved({0, 0, 1}).allMet() && saved({0, 0, 1}).benchmarks.size() == 1);
     panel->SetVersionDone(false);
@@ -311,13 +311,13 @@ void testBenchmarks(const fs::path &dir)
     CHECK((page->GetVersion() == core::Version{0, 0, 2}));
     CHECK(panel->GetTable().benchmarks.empty());
     CHECK(!page->CanStartVersion());
-    panel->Add({"second version", ""});
+    panel->Add({"second version", {}});
     page->SelectVersion({0, 0, 1});
     CHECK(panel->GetTable().benchmarks.at(0).title == "one");
     page->SelectVersion({0, 0, 2});
 
     // A change by another program is shown instead of overwritten.
-    core::BenchmarkFile(project).save({0, 0, 2}, {false, {{"from agent", "", true}}});
+    core::BenchmarkFile(project).save({0, 0, 2}, {false, {{"from agent", {}, true}}});
     panel->SetCheck(0, Check::Done, true);
     CHECK(panel->GetTable().benchmarks.at(0).title == "from agent");
     CHECK(saved({0, 0, 2}).benchmarks.at(0).title == "from agent");
@@ -326,7 +326,7 @@ void testBenchmarks(const fs::path &dir)
     core::writeTextFile(project.benchmarksFile(), "{ broken");
     page->RefreshFromDisk();
     CHECK(!panel->IsEditable() && !page->CanStartVersion());
-    panel->Add({"x", ""});
+    panel->Add({"x", {}});
     CHECK(core::readTextFile(project.benchmarksFile()) == "{ broken");
 
     frame->Close();
@@ -426,7 +426,7 @@ void testGenerating(const fs::path &dir)
     g_agent.replies = {two};
     dialogs.Expect(wxID_OK);
     dialogs.Expect([&](wxDialog *dialog) {
-        core::BenchmarkFile(page->GetProject()).save({0, 0, 1}, {false, {{"changed", ""}}});
+        core::BenchmarkFile(page->GetProject()).save({0, 0, 1}, {false, {{"changed", {}}}});
         dynamic_cast<wxCheckBox *>(wxWindow::FindWindowByName(wxCheckBoxNameStr, dialog))->SetValue(false);
         return wxID_OK;
     });
