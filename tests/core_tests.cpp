@@ -362,6 +362,19 @@ void testPlans(const fs::path &dir)
     CHECK(check.links.at(0).state == core::LinkState::Edited);
     CHECK(check.links.at(0).current->metrics.at(1).text == "Takes card payment");
     CHECK(check.links.at(1).state == core::LinkState::Same);
+    CHECK((core::changesOf(check.links.at(0).planned, *check.links.at(0).current) ==
+           std::vector<std::string>{"Metric removed: Takes payment", "Metric added: Takes card payment"}));
+    {
+        core::Benchmark renamed = table.benchmarks.at(0);
+        renamed.title = "Store";
+        std::swap(renamed.metrics.at(0), renamed.metrics.at(1));
+        CHECK((core::changesOf(core::snapshot(table.benchmarks.at(0)), renamed) ==
+               std::vector<std::string>{"Title was: Shop"}));
+        renamed.title = "Shop";
+        CHECK((core::changesOf(core::snapshot(table.benchmarks.at(0)), renamed) ==
+               std::vector<std::string>{"Metrics reordered"}));
+        CHECK(core::changesOf(core::snapshot(table.benchmarks.at(0)), table.benchmarks.at(0)).empty());
+    }
     changed.benchmarks.erase(changed.benchmarks.begin()); // Sign in
     changed.benchmarks.push_back({"New one", {}});
     changed.benchmarks.back().id = "b-new";

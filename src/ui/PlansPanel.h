@@ -37,6 +37,7 @@ public:
 private:
     void UpdateButtons();
     void OpenSelected();
+    void ShowDetails();
     void DeleteSelected();
 
     ProjectPage *m_page = nullptr;
@@ -47,5 +48,6 @@ private:
     wxStaticText *m_message = nullptr;
     wxDataViewListCtrl *m_list = nullptr;
     wxButton *m_open = nullptr;
+    wxButton *m_details = nullptr;
     wxButton *m_delete = nullptr;
 };

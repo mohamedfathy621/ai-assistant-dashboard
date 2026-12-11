@@ -73,6 +73,10 @@ struct PlanCheck {
     std::string summary() const;
 };
 
+// What changed in a benchmark since the plan was written, a line each, such as
+// "Metric added: Takes payment". Empty if nothing did.
+std::vector<std::string> changesOf(const PlannedBenchmark &planned, const Benchmark &current);
+
 // Compares a plan with its version's benchmarks, by id. No agent is needed.
 PlanCheck checkPlan(const Plan &plan, const BenchmarkTable &table);
 // Makes the plan agree with the benchmarks as they are now: edited ones are

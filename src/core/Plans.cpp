@@ -109,6 +109,27 @@ PlannedBenchmark snapshot(const Benchmark &benchmark)
     return planned;
 }
 
+std::vector<std::string> changesOf(const PlannedBenchmark &planned, const Benchmark &current)
+{
+    std::vector<std::string> changes;
+    if (planned.title != current.title)
+        changes.push_back("Title was: " + planned.title);
+    std::vector<std::string> now;
+    for (const Metric &metric : current.metrics)
+        now.push_back(metric.text);
+    for (const std::string &metric : planned.metrics) {
+        if (std::find(now.begin(), now.end(), metric) == now.end())
+            changes.push_back("Metric removed: " + metric);
+    }
+    for (const std::string &metric : now) {
+        if (std::find(planned.metrics.begin(), planned.metrics.end(), metric) == planned.metrics.end())
+            changes.push_back("Metric added: " + metric);
+    }
+    if (changes.empty() && now != planned.metrics)
+        changes.push_back("Metrics reordered");
+    return changes;
+}
+
 bool PlanCheck::upToDate() const
 {
     return added.empty() &&

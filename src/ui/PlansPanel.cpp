@@ -1,5 +1,6 @@
 #include "ui/PlansPanel.h"
 
+#include "ui/PlanDetails.h"
 #include "ui/ProjectPage.h"
 
 #include <wx/dataview.h>
@@ -32,6 +33,9 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_open = new wxButton(this, wxID_ANY, "Open...");
     m_open->SetName("open-plan");
     m_open->SetToolTip("Read and edit the plan, or ask the agent for changes");
+    m_details = new wxButton(this, wxID_ANY, "Details...");
+    m_details->SetName("plan-details");
+    m_details->SetToolTip("See the benchmarks the plan is for, and what changed since it was written");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_delete->SetName("delete-plan");
 
@@ -40,7 +44,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     header->AddStretchSpacer();
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES); // buttons keep their size
-    for (wxButton *button : {m_open, m_delete})
+    for (wxButton *button : {m_open, m_details, m_delete})
         buttons->Add(button, wxSizerFlags().Border(wxRIGHT | wxBOTTOM, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -66,6 +70,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent &) { UpdateButtons(); });
     m_list->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent &) { OpenSelected(); });
     m_open->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { OpenSelected(); });
+    m_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ShowDetails(); });
     m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeleteSelected(); });
     Reload();
 }
@@ -155,6 +160,7 @@ void PlansPanel::UpdateButtons()
 {
     const bool selected = m_page && GetSelection().has_value();
     m_open->Enable(selected);
+    m_details->Enable(selected);
     m_delete->Enable(selected);
 }
 
@@ -164,6 +170,18 @@ void PlansPanel::OpenSelected()
         const core::Plan plan = m_plans[*row];
         m_page->OpenPlan(plan); // tells this panel when it was saved
     }
+}
+
+void PlansPanel::ShowDetails()
+{
+    const auto row = GetSelection();
+    if (!row || !m_page)
+        return;
+    core::Plan plan = m_plans[*row];
+    const DetailsChoice choice = ShowPlanDetails(this, m_page->GetProject(), m_page->GetBenchmarkFile(), plan);
+    Reload(); // changes may have been accepted
+    if (choice == DetailsChoice::Open)
+        m_page->OpenPlan(plan);
 }
 
 void PlansPanel::DeleteSelected()

@@ -11,6 +11,7 @@
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
 #include "ui/MainFrame.h"
+#include "ui/PlanDetails.h"
 #include "ui/PlansPanel.h"
 #include "ui/ProjectPage.h"
 #include "ui/UsagePanel.h"
@@ -30,6 +31,7 @@
 #include <wx/textctrl.h>
 #include <wx/tglbtn.h>
 #include <wx/timer.h>
+#include <wx/treectrl.h>
 #include <wx/weakref.h>
 
 #include <windows.h>
@@ -1042,6 +1044,22 @@ void testPlans(const fs::path &dir)
     g_agent.state = core::AgentState::NotInstalled;
 }
 
+// The texts of all items of a tree, depth first.
+std::vector<wxString> treeTexts(wxTreeCtrl *tree)
+{
+    std::vector<wxString> texts;
+    std::function<void(const wxTreeItemId &)> add = [&](const wxTreeItemId &parent) {
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId item = tree->GetFirstChild(parent, cookie); item.IsOk();
+             item = tree->GetNextChild(parent, cookie)) {
+            texts.push_back(tree->GetItemText(item));
+            add(item);
+        }
+    };
+    add(tree->GetRootItem());
+    return texts;
+}
+
 void testPlansPanel(const fs::path &dir)
 {
     const fs::path one = dir / "plans-one";
@@ -1110,6 +1128,44 @@ void testPlansPanel(const fs::path &dir)
     }
     frame->GetPage(0)->RefreshFromDisk();
     CHECK(plans->GetStatus(0) == "1 benchmark edited, 1 missing, 1 new");
+
+    // The details show each benchmark as it is now, and what became of it.
+    // Accepting the changes makes the plan current, without changing its text.
+    plans->Select(0);
+    const wxString dash = wxString::FromUTF8("  \xE2\x80\x94  ");
+    dialogs.Expect([&](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kPlanDetailsName);
+        const std::vector<wxString> items = treeTexts(find<wxTreeCtrl>(dialog, "plan-benchmarks"));
+        CHECK(std::find(items.begin(), items.end(), "Shop, edited" + dash + "Edited") != items.end());
+        CHECK(std::find(items.begin(), items.end(), "Title was: Shop") != items.end());
+        CHECK(std::find(items.begin(), items.end(), wxString::FromUTF8("\xE2\x98\x90 Lists products")) != items.end()); // not met
+        CHECK(std::find(items.begin(), items.end(), "Sign in" + dash + "Missing: no longer a benchmark") != items.end());
+        CHECK(std::find(items.begin(), items.end(), "Works") != items.end()); // what it had
+        CHECK(std::find(items.begin(), items.end(), "Cart" + dash + "New: not in the plan yet") != items.end());
+        CHECK(find<wxStaticText>(dialog, "plan-status")->GetLabel().StartsWith("1 benchmark edited, 1 missing, 1 new"));
+        CHECK(find<wxButton>(dialog, "accept-changes")->IsEnabled());
+        return wxID_APPLY;
+    });
+    dialogs.Expect([&](wxDialog *dialog) {
+        CHECK(find<wxStaticText>(dialog, "plan-status")->GetLabel().StartsWith("Up to date"));
+        CHECK(!find<wxButton>(dialog, "accept-changes")->IsEnabled());
+        const std::vector<wxString> items = treeTexts(find<wxTreeCtrl>(dialog, "plan-benchmarks"));
+        CHECK(std::find(items.begin(), items.end(), "Cart") != items.end());
+        return wxID_OPEN;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kPlanDialogName);
+        CHECK(find<wxTextCtrl>(dialog, "plan-text")->GetValue() == "# All");
+        return wxID_CANCEL;
+    });
+    auto *details = find<wxButton>(plans, "plan-details");
+    CHECK(details->IsEnabled());
+    click(details);
+    CHECK(plans->GetStatus(0) == "Up to date" && plans->GetSelection() == 0u);
+    {
+        const auto saved = core::PlanStore(frame->GetPage(0)->GetProject()).plans().at(0);
+        CHECK(saved.text == "# All" && saved.benchmarks.size() == 2 && saved.benchmarks.at(1).title == "Cart");
+    }
 
     // Deleting asks first.
     plans->Select(1);
