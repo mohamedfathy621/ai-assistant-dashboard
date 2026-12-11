@@ -1,3 +1,4 @@
+#include "core/Antigravity.h"
 #include "core/ClaudeCode.h"
 #include "ui/MainFrame.h"
 
@@ -14,15 +15,18 @@ public:
         SetAppName("AI Assistant Dashboard");
         SetAppearance(Appearance::Dark);
 
-        const std::filesystem::path config = wxStandardPaths::Get().GetUserConfigDir().ToStdWstring();
-        auto *frame = new MainFrame(config / "AI Assistant Dashboard" / "session.txt", m_agent);
+        const std::filesystem::path config =
+            std::filesystem::path(wxStandardPaths::Get().GetUserConfigDir().ToStdWstring()) / "AI Assistant Dashboard";
+        auto *frame = new MainFrame(config / "session.txt", {&m_claude, &m_antigravity}, config / "agent.txt");
         frame->Show();
         frame->RestoreSession();
         return true;
     }
 
 private:
-    core::ClaudeCode m_agent; // the only place that chooses a provider
+    // The providers the user can choose from; only the chosen one is used.
+    core::ClaudeCode m_claude;
+    core::Antigravity m_antigravity;
 };
 
 wxIMPLEMENT_APP(DashboardApp);

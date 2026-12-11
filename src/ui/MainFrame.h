@@ -16,8 +16,9 @@ class ProjectPage;
 class MainFrame : public wxFrame
 {
 public:
-    // The open folders are remembered in sessionFile.
-    MainFrame(std::filesystem::path sessionFile, core::Agent &agent);
+    // The open folders are remembered in sessionFile, and the chosen agent in
+    // agentFile. agents must not be empty.
+    MainFrame(std::filesystem::path sessionFile, std::vector<core::Agent *> agents, std::filesystem::path agentFile);
 
     void RestoreSession();
     // Opens one tab per folder. A folder that is already open is selected instead.

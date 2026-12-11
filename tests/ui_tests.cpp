@@ -15,6 +15,7 @@
 #include <wx/dialog.h>
 #include <wx/init.h>
 #include <wx/modalhook.h>
+#include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
 
@@ -104,6 +105,14 @@ private:
 };
 
 TestAgent g_agent("Test Agent");
+TestAgent g_other("Other Agent");
+
+MainFrame *newFrame(const fs::path &session)
+{
+    fs::path agentFile = session;
+    agentFile.replace_extension(".agent.txt");
+    return new MainFrame(session, {&g_agent, &g_other}, agentFile);
+}
 
 void testTabsAndSession(const fs::path &dir)
 {
@@ -112,7 +121,7 @@ void testTabsAndSession(const fs::path &dir)
     for (const auto &folder : {a, b, c})
         fs::create_directories(folder / "sub");
 
-    auto *frame = new MainFrame(session, g_agent);
+    auto *frame = newFrame(session);
     frame->Show();
     CHECK(!frame->GetTabs()->IsShown());
     frame->OpenFolders({a, b, c});
@@ -129,7 +138,7 @@ void testTabsAndSession(const fs::path &dir)
     wxTheApp->ProcessIdle();
 
     fs::remove_all(a);
-    frame = new MainFrame(session, g_agent);
+    frame = newFrame(session);
     frame->Show();
     frame->RestoreSession();
     CHECK(frame->GetTabs()->GetPageCount() == 2);
@@ -150,7 +159,7 @@ void testInstructions(const fs::path &dir)
     core::writeTextFile(input, arabic);
 
     DialogAnswers dialogs;
-    auto *frame = new MainFrame(dir / "instructions-session.txt", g_agent);
+    auto *frame = newFrame(dir / "instructions-session.txt");
     frame->Show();
     frame->OpenFolders({a, b});
     auto *first = frame->GetPage(0)->GetEditor();
@@ -217,7 +226,7 @@ void testInstructions(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 
     // Reopening shows the newest saved version.
-    frame = new MainFrame(dir / "instructions-session.txt", g_agent);
+    frame = newFrame(dir / "instructions-session.txt");
     frame->RestoreSession();
     CHECK((frame->GetPage(0)->GetVersion() == core::Version{0, 0, 2}));
     frame->Close();
@@ -231,7 +240,7 @@ void testBenchmarks(const fs::path &dir)
     fs::create_directories(root);
 
     DialogAnswers dialogs;
-    auto *frame = new MainFrame(dir / "benchmarks-session.txt", g_agent);
+    auto *frame = newFrame(dir / "benchmarks-session.txt");
     frame->Show();
     frame->OpenFolders({root});
     auto *page = frame->GetPage(0);
@@ -325,7 +334,7 @@ void testGenerating(const fs::path &dir)
     const std::string questions = R"({"questions":["First?","Second?"],"benchmarks":[]})";
 
     DialogAnswers dialogs;
-    auto *frame = new MainFrame(dir / "generating-session.txt", g_agent);
+    auto *frame = newFrame(dir / "generating-session.txt");
     frame->Show();
     frame->OpenFolders({root});
     auto *page = frame->GetPage(0);
@@ -444,6 +453,68 @@ void testGenerating(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+void testChoosingAgents(const fs::path &dir)
+{
+    const fs::path root = dir / "agents";
+    fs::create_directories(root);
+    const fs::path session = dir / "agents-session.txt";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"From other","metric":"m"}]})";
+
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({root});
+    auto *bar = frame->GetAgentBar();
+    CHECK(bar->GetChoice() == 0);
+    CHECK(bar->GetAgent().name() == "Test Agent");
+
+    // Only the chosen agent is used, with the same windows as any other.
+    g_other.state = core::AgentState::Ready;
+    bar->SelectAgent(1);
+    CHECK(bar->GetAgent().name() == "Other Agent");
+    CHECK(core::readTextFile(session.parent_path() / "agents-session.agent.txt") == "Other Agent-id\n");
+    const std::size_t before = g_agent.requests.size();
+    g_other.replies = {one};
+    frame->GetCurrentPage()->GetEditor()->GetTextCtrl()->SetValue("Build it");
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxStaticText>(dialog, "reading-notice")->GetLabel() == "Other Agent reading notice");
+        return wxID_OK;
+    });
+    dialogs.Expect(wxID_OK); // add the suggestions
+    frame->GetCurrentPage()->Generate();
+    CHECK(g_other.requests.size() == 1);
+    CHECK(g_agent.requests.size() == before);
+    CHECK(core::BenchmarkFile(frame->GetCurrentPage()->GetProject()).table({0, 0, 1}).benchmarks.at(0).title ==
+          "From other");
+
+    // Signing out asks first, and only signs out of the chosen agent.
+    g_agent.state = core::AgentState::Ready;
+    dialogs.Expect(wxID_NO);
+    CHECK(!bar->SignOut());
+    CHECK(g_other.state == core::AgentState::Ready);
+    dialogs.Expect(wxID_YES);
+    CHECK(bar->SignOut());
+    CHECK(g_other.state == core::AgentState::SignedOut);
+    CHECK(bar->GetState() == core::AgentState::SignedOut);
+    CHECK(g_agent.state == core::AgentState::Ready);
+
+    dialogs.Expect(wxID_NO); // the instructions were never saved
+    frame->Close();
+    wxTheApp->ProcessIdle();
+
+    // The choice is remembered.
+    frame = newFrame(session);
+    CHECK(frame->GetAgentBar()->GetChoice() == 1);
+    frame->GetAgentBar()->SelectAgent(0);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    frame = newFrame(session);
+    CHECK(frame->GetAgentBar()->GetChoice() == 0);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -469,6 +540,7 @@ int main(int argc, char **argv)
     testInstructions(dir);
     testBenchmarks(dir);
     testGenerating(dir);
+    testChoosingAgents(dir);
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

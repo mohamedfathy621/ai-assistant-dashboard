@@ -23,20 +23,19 @@ std::string textOf(const wxTextCtrl *field)
 class StartDialog : public wxDialog
 {
 public:
-    StartDialog(wxWindow *parent, const wxString &agent, const wxString &version, bool allowReading)
+    StartDialog(wxWindow *parent, const core::Agent &agent, const wxString &version, bool allowReading)
         : wxDialog(parent, wxID_ANY, "Generate benchmarks")
     {
         auto *text = new wxStaticText(this, wxID_ANY,
-                                      agent + " will suggest benchmarks for " + version +
+                                      wxString::FromUTF8(agent.name()) + " will suggest benchmarks for " + version +
                                           ". It receives this version's instructions and existing benchmarks, and "
                                           "your answers and feedback. You review everything before it is added.");
         text->Wrap(FromDIP(440));
         m_reading = new wxCheckBox(this, wxID_ANY, "Allow reading project files", wxDefaultPosition, wxDefaultSize, 0,
                                    wxDefaultValidator, "allow-reading");
         m_reading->SetValue(allowReading);
-        auto *hint = new wxStaticText(this, wxID_ANY,
-                                      "Only if needed. What it reads is sent to the agent's provider. It cannot change "
-                                      "files or run commands.");
+        auto *hint = new wxStaticText(this, wxID_ANY, wxString::FromUTF8(agent.readingNotice()), wxDefaultPosition,
+                                      wxDefaultSize, 0, "reading-notice");
         hint->SetForegroundColour(wxColour(160, 160, 160));
         hint->Wrap(FromDIP(420));
         auto *buttons = CreateButtonSizer(wxOK | wxCANCEL);
@@ -311,7 +310,7 @@ void GenerateBenchmarks(wxWindow *parent, AgentBar &agentBar, const GenerateRequ
 {
     if (!agentBar.EnsureReady())
         return;
-    StartDialog dialog(parent, wxString::FromUTF8(agentBar.GetAgent().name()), request.version, allowReading);
+    StartDialog dialog(parent, agentBar.GetAgent(), request.version, allowReading);
     if (dialog.ShowModal() != wxID_OK)
         return;
     allowReading = dialog.AllowReading();

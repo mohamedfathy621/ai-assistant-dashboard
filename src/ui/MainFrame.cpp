@@ -19,7 +19,7 @@ namespace {
 enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE };
 }
 
-MainFrame::MainFrame(fs::path sessionFile, core::Agent &agent)
+MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs::path agentFile)
     : wxFrame(nullptr, wxID_ANY, "AI Assistant Dashboard"), m_sessionFile(std::move(sessionFile))
 {
     CreateMenus();
@@ -31,7 +31,7 @@ MainFrame::MainFrame(fs::path sessionFile, core::Agent &agent)
     auto *openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
     toolbarSizer->Add(openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
-    m_agentBar = new AgentBar(toolbar, agent);
+    m_agentBar = new AgentBar(toolbar, std::move(agents), std::move(agentFile));
     toolbarSizer->Add(m_agentBar, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
     toolbar->SetSizer(toolbarSizer);
 
