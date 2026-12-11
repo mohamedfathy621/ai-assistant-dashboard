@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <stdexcept>
 #include <system_error>
 
@@ -129,6 +131,39 @@ std::string duration(std::chrono::steady_clock::duration time)
     const auto minutes = seconds / 60;
     return std::to_string(minutes) + (minutes == 1 ? " minute " : " minutes ") + std::to_string(seconds % 60) +
            (seconds % 60 == 1 ? " second" : " seconds");
+}
+
+std::optional<std::chrono::system_clock::time_point> parseTime(const std::string &text)
+{
+    using namespace std::chrono;
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+    int used = 0;
+    if (std::sscanf(text.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%n", &year, &month, &day, &hour, &minute, &second, &used) !=
+            6 ||
+        used != 19)
+        return std::nullopt;
+    const year_month_day date{std::chrono::year(year), std::chrono::month(month), std::chrono::day(day)};
+    if (!date.ok() || hour > 23 || minute > 59 || second > 60)
+        return std::nullopt;
+    std::size_t at = 19;
+    if (at < text.size() && text[at] == '.') { // a fraction of a second, ignored
+        ++at;
+        while (at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])))
+            ++at;
+    }
+    minutes offset{0};
+    const std::string zone = text.substr(at);
+    if (zone == "Z" || zone.empty()) {
+    } else if (int zoneHour = 0, zoneMinute = 0, count = 0;
+               zone.size() == 6 && (zone[0] == '+' || zone[0] == '-') &&
+               std::sscanf(zone.c_str() + 1, "%2d:%2d%n", &zoneHour, &zoneMinute, &count) == 2 && count == 5) {
+        offset = hours(zoneHour) + minutes(zoneMinute);
+        if (zone[0] == '-')
+            offset = -offset;
+    } else {
+        return std::nullopt;
+    }
+    return system_clock::time_point(sys_days(date) + hours(hour) + minutes(minute) + seconds(second) - offset);
 }
 
 } // namespace core::cli

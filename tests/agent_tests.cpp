@@ -2,12 +2,14 @@
 #include "core/Antigravity.h"
 #include "core/BenchmarkGenerator.h"
 #include "core/ClaudeCode.h"
+#include "core/CommandLineAgent.h"
 #include "core/PlanGenerator.h"
 #include "core/Process.h"
 #include "core/TextFile.h"
 
 #include <windows.h>
 
+#include <cmath>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -62,6 +64,17 @@ bool cancels(const std::function<void(std::stop_token)> &action)
     thread.request_stop();
     thread.join();
     return cancelled && std::chrono::steady_clock::now() - begin < std::chrono::seconds(10);
+}
+
+void testTimes()
+{
+    using namespace std::chrono;
+    using core::cli::parseTime;
+    CHECK(parseTime("2026-12-18T03:11:19Z") == sys_days(2026y / 12 / 18) + 3h + 11min + 19s);
+    CHECK(parseTime("2026-12-18T03:11:19") == sys_days(2026y / 12 / 18) + 3h + 11min + 19s);
+    CHECK(parseTime("2026-12-18T03:11:19.5+02:00") == sys_days(2026y / 12 / 18) + 1h + 11min + 19s); // fractions of a second are dropped
+    CHECK(parseTime("2026-12-31T23:30:00-01:00") == sys_days(2027y / 1 / 1) + 30min);
+    CHECK(!parseTime("") && !parseTime("soon") && !parseTime("2026-12-18") && !parseTime("2026-12-18T03:11:19Zx"));
 }
 
 void testProcess(const fs::path &program)
@@ -205,6 +218,27 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     core::writeTextFile(mode, "old");
     CHECK(contains(errorOf([&] { claude.models({}); }), "too old"));
 
+    // The plan's usage, from "/usage", which uses none of the plan and is not saved.
+    using namespace std::chrono;
+    const fs::path usageCalls = fake.parent_path() / "usage-calls.txt";
+    core::writeTextFile(mode, "ready");
+    g_log.clear();
+    const auto limits = claude.usage({});
+    CHECK(limits.size() == 3);
+    CHECK(limits.at(0).name == "5-hour session" && limits.at(0).used == 0.07);
+    CHECK(limits.at(0).resetsAt == sys_days(2026y / 12 / 11) + 21h + 50min);
+    CHECK(limits.at(1).name == "Weekly" && limits.at(1).used == 0.09);
+    CHECK(limits.at(1).resetsAt == sys_days(2026y / 12 / 17) + 18h);
+    CHECK(limits.at(2).name == "Weekly (Opus)" && limits.at(2).used == 1.0 && !limits.at(2).resetsAt);
+    CHECK(g_log.entries().empty());
+    const std::string usageLog = core::readTextFile(usageCalls);
+    CHECK(contains(usageLog, "[--no-session-persistence]") && contains(usageLog, "[--tools] []"));
+    CHECK(!contains(usageLog, "my "));
+    core::writeTextFile(mode, "no-usage");
+    CHECK(contains(errorOf([&] { claude.usage({}); }), "could not get the plan's usage"));
+    core::writeTextFile(mode, "old");
+    CHECK(contains(errorOf([&] { claude.usage({}); }), "too old to report usage"));
+
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
     core::BenchmarkGenerator closed(claude, project, false);
@@ -315,6 +349,20 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     core::writeTextFile(mode, "signed-out");
     CHECK(contains(errorOf([&] { agy.models({}); }), "not signed in"));
 
+    // The plan's quota, from "agy usage".
+    using namespace std::chrono;
+    core::writeTextFile(mode, "ready");
+    const auto limits = agy.usage({});
+    CHECK(limits.size() == 2);
+    CHECK(limits.at(0).name == "Weekly (Gemini Models)" && limits.at(0).used == 0.25);
+    CHECK(limits.at(0).resetsAt == sys_days(2026y / 12 / 18) + 3h + 11min + 19s);
+    CHECK(limits.at(1).name == "Daily (Gemini Models)" && std::abs(limits.at(1).used - 0.9) < 1e-9);
+    CHECK(!limits.at(1).resetsAt);
+    core::writeTextFile(mode, "signed-out");
+    CHECK(contains(errorOf([&] { agy.usage({}); }), "could not report its usage"));
+    core::writeTextFile(mode, "no-usage");
+    CHECK(contains(errorOf([&] { agy.usage({}); }), "no usage limits"));
+
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
     core::BenchmarkGenerator closed(agy, project, false);
@@ -391,6 +439,7 @@ int wmain(int, wchar_t **argv)
     fs::create_directories(dir / "fake");
     const fs::path fake = dir / "fake" / "claude.exe";
     fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "claude.exe", fake);
+    testTimes();
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

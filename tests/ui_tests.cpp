@@ -84,6 +84,7 @@ public:
     std::vector<core::AgentRequest> requests;
     std::vector<core::AgentModel> modelList = {{"m1", "Model One"}, {"m2", "Model Two"}};
     bool failInstall = false;
+    std::vector<core::UsageLimit> usageList = {{"Weekly", 0.5, {}}};
     bool waitForStop = false;              // ask works until it is stopped
     std::atomic<bool> waiting = false;     // ask is waiting to be stopped
 
@@ -102,6 +103,7 @@ public:
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
     void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
     std::vector<core::AgentModel> models(std::stop_token) override { return modelList; }
+    std::vector<core::UsageLimit> usage(std::stop_token) override { return usageList; }
     core::AgentReply ask(const core::AgentRequest &request, std::stop_token stop) override
     {
         requests.push_back(request);

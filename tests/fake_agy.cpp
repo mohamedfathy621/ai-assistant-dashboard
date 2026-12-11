@@ -171,6 +171,22 @@ int wmain(int argc, wchar_t **argv)
         std::cout << "Fetching available models...\r\nagy-fast\tAgy Fast (Low)\r\nagy-deep\tAgy Deep (High)\r\n";
         return 0;
     }
+    // The plan's quota: one group with a weekly and a daily limit.
+    if (command == L"usage" && arguments.size() > 1 && arguments[1] == L"--json") {
+        if (mode == "signed-out") {
+            std::cerr << "Error: not signed in\n";
+            return 1;
+        }
+        if (mode == "no-usage") {
+            std::cout << R"({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}})";
+            return 0;
+        }
+        std::cout << R"({"conversation_id":"","status":"SUCCESS","response":"x","command":{"name":"usage","data":{)"
+                     R"("groups":[{"name":"Gemini Models","buckets":[)"
+                     R"({"id":"w","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.75,"reset_time":"2026-12-18T03:11:19Z"},)"
+                     R"({"id":"d","name":"Daily Limit Remaining","window":"daily","remaining_fraction":0.1}]}]}}})";
+        return 0;
+    }
     if (command == L"login" && arguments.size() > 1 && arguments[1] == L"--status") {
         if (mode == "broken") {
             std::cerr << "Something is wrong";

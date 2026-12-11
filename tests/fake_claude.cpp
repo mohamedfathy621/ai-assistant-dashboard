@@ -206,6 +206,32 @@ int wmain(int argc, wchar_t **argv)
 
     const std::string prompt{std::istreambuf_iterator<char>(std::cin), {}};
 
+    // "/usage" is answered without the model, with a usage report.
+    if (prompt == "/usage") {
+        std::ofstream(folder / "usage-calls.txt", std::ios::binary | std::ios::app)
+            << "folder: " << utf8(fs::current_path().wstring()) << "\narguments:" << [&] {
+                   std::string all;
+                   for (const std::wstring &argument : arguments)
+                       all += " [" + utf8(argument) + "]";
+                   return all;
+               }() << "\n";
+        if (mode == "old") {
+            std::cerr << "error: unknown option '--no-session-persistence'\n";
+            return 1;
+        }
+        std::cout << R"({"type":"system","subtype":"init","session_id":"s","model":"claude-test-model"})" "\n";
+        if (mode == "no-usage")
+            std::cout << R"({"type":"assistant","message":{"content":[]},"usage_report":{"rate_limits":null}})" "\n";
+        else
+            std::cout << R"({"type":"assistant","message":{"content":[]},"usage_report":{"rate_limits":{"limits":[)"
+                         R"({"kind":"session","group":"session","percent":7,"resets_at":"2026-12-11T21:50:00.555297+00:00"},)"
+                         R"({"kind":"weekly_all","group":"weekly","percent":9,"resets_at":"2026-12-17T20:00:00+02:00"},)"
+                         R"({"kind":"weekly_scoped","group":"weekly","percent":130,"resets_at":null,)"
+                         R"("scope":{"model":{"display_name":"Opus"}}}]}}})" "\n";
+        std::cout << R"({"type":"result","subtype":"success","is_error":false,"session_id":"s","result":""})" "\n";
+        return 0;
+    }
+
     // The "initialize" request, answered with the models of the user's plan.
     if (std::find(arguments.begin(), arguments.end(), L"--input-format") != arguments.end() &&
         prompt.find(R"("subtype":"initialize")") != std::string::npos) {

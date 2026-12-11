@@ -4,6 +4,7 @@
 #include "core/Process.h"
 
 #include <algorithm>
+#include <sstream>
 
 namespace fs = std::filesystem;
 using core::cli::Json;
@@ -195,6 +196,68 @@ std::vector<AgentModel> ClaudeCode::models(std::stop_token stop)
     if (models.empty())
         throw AgentError("Claude Code listed no models.");
     return models;
+}
+
+std::vector<UsageLimit> ClaudeCode::usage(std::stop_token stop)
+{
+    // Claude Code answers "/usage" itself, without asking the model, so this
+    // uses none of the plan. The answer carries a usage report.
+    ProcessOptions options;
+    options.input = "/usage";
+    options.removedVariables = kApiKeyVariables;
+    options.folder = cli::emptyFolder();
+    options.timeout = std::chrono::seconds(60);
+    const std::vector<std::wstring> arguments = {
+        L"--print", L"--output-format", L"stream-json", L"--verbose", L"--no-session-persistence",
+        L"--safe-mode", L"--strict-mcp-config", L"--tools", L""};
+    const ProcessResult run = runProcess(requireProgram(), arguments, options, stop);
+
+    Json limits;
+    bool reported = false;
+    std::istringstream lines(run.output);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const Json event = Json::parse(line, nullptr, false);
+        if (!event.is_object() || !event.contains("usage_report"))
+            continue;
+        reported = true;
+        const Json &report = event["usage_report"];
+        if (report.is_object() && report.contains("rate_limits") && report["rate_limits"].is_object())
+            limits = report["rate_limits"].value("limits", Json());
+    }
+    if (!reported) {
+        if (run.error.find("unknown option") != std::string::npos)
+            throw AgentError("This version of Claude Code is too old to report usage. "
+                             "Run \"claude update\" in a terminal and try again.");
+        throw AgentError("Claude Code did not report the plan's usage. " + cli::failureText(run));
+    }
+    if (!limits.is_array() || limits.empty())
+        throw AgentError("Claude Code could not get the plan's usage. Signing in again may help.");
+
+    std::vector<UsageLimit> result;
+    for (const Json &limit : limits) {
+        if (!limit.is_object() || !limit.contains("percent") || !limit["percent"].is_number())
+            continue;
+        const std::string kind = textField(limit, "kind");
+        std::string name = kind == "session"           ? "5-hour session"
+                           : kind.starts_with("weekly") ? "Weekly"
+                                                        : textField(limit, "group");
+        // A limit for one model, such as a weekly limit for Opus.
+        if (limit.contains("scope") && limit["scope"].is_object()) {
+            for (const char *part : {"model", "surface"}) {
+                const auto scope = limit["scope"].find(part);
+                if (scope != limit["scope"].end() && scope->is_object() && !textField(*scope, "display_name").empty())
+                    name += " (" + textField(*scope, "display_name") + ")";
+            }
+        }
+        if (name.empty())
+            name = kind.empty() ? "Limit" : kind;
+        result.push_back({name, std::clamp(limit["percent"].get<double>() / 100.0, 0.0, 1.0),
+                          cli::parseTime(textField(limit, "resets_at"))});
+    }
+    if (result.empty())
+        throw AgentError("Claude Code could not get the plan's usage. Signing in again may help.");
+    return result;
 }
 
 AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)

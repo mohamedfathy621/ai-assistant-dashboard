@@ -26,6 +26,7 @@ public:
     void signIn(std::stop_token stop) override;
     void signOut(std::stop_token stop) override;
     std::vector<AgentModel> models(std::stop_token stop) override;
+    std::vector<UsageLimit> usage(std::stop_token stop) override;
     AgentReply ask(const AgentRequest &request, std::stop_token stop) override;
 
 private:

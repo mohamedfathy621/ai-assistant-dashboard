@@ -254,6 +254,45 @@ std::vector<AgentModel> Antigravity::models(std::stop_token stop)
     return models;
 }
 
+std::vector<UsageLimit> Antigravity::usage(std::stop_token stop)
+{
+    // "agy usage" reports the plan's quota in groups of models, each with its
+    // limits ("buckets"). It needs a sign-in, and starts no conversation.
+    ProcessOptions options;
+    options.removedVariables = kApiKeyVariables;
+    options.timeout = std::chrono::seconds(60);
+    const ProcessResult result = runProcess(requireProgram(), {L"usage", L"--json"}, options, stop);
+    const Json json = Json::parse(result.output, nullptr, false);
+    if (result.exitCode != 0 || !json.is_object())
+        throw AgentError("Google Antigravity could not report its usage. " + cli::failureText(result));
+    if (textField(json, "status") != "SUCCESS")
+        throw AgentError("Google Antigravity could not report its usage. " +
+                         cli::readable(textField(json, "error").empty() ? result.output : textField(json, "error")));
+
+    std::vector<UsageLimit> limits;
+    const Json groups = json.contains("command") && json["command"].is_object() && json["command"].contains("data") &&
+                                json["command"]["data"].is_object()
+                            ? json["command"]["data"].value("groups", Json())
+                            : Json();
+    for (const Json &group : groups.is_array() ? groups : Json::array()) {
+        const Json buckets = group.is_object() ? group.value("buckets", Json()) : Json();
+        for (const Json &bucket : buckets.is_array() ? buckets : Json::array()) {
+            if (!bucket.is_object() || !bucket.contains("remaining_fraction") ||
+                !bucket["remaining_fraction"].is_number())
+                continue;
+            const std::string window = textField(bucket, "window");
+            std::string name = window == "weekly" ? "Weekly" : window == "daily" ? "Daily" : textField(bucket, "name");
+            if (!textField(group, "name").empty())
+                name += " (" + textField(group, "name") + ")";
+            limits.push_back({name, std::clamp(1.0 - bucket["remaining_fraction"].get<double>(), 0.0, 1.0),
+                              cli::parseTime(textField(bucket, "reset_time"))});
+        }
+    }
+    if (limits.empty())
+        throw AgentError("Google Antigravity reported no usage limits.");
+    return limits;
+}
+
 AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
 {
     const fs::path program = requireProgram();

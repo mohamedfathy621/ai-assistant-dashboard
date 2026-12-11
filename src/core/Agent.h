@@ -2,7 +2,9 @@
 
 #include "core/AgentLog.h"
 
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -26,6 +28,13 @@ struct AgentStatus {
 struct AgentModel {
     std::string id;   // what the agent is given
     std::string name; // what the user sees
+};
+
+// One limit of the user's plan, such as the 5-hour session or the week.
+struct UsageLimit {
+    std::string name; // what the user sees
+    double used = 0;  // the share of the limit used, from 0 to 1
+    std::optional<std::chrono::system_clock::time_point> resetsAt;
 };
 
 struct AgentRequest {
@@ -75,6 +84,9 @@ public:
     virtual void signOut(std::stop_token stop) = 0;
     // The models the user can choose from, besides the agent's own default.
     virtual std::vector<AgentModel> models(std::stop_token stop) = 0;
+    // How much of the plan's limits is used, most important first. Checking
+    // uses none of the plan, and writes nothing to the log.
+    virtual std::vector<UsageLimit> usage(std::stop_token stop) = 0;
     virtual AgentReply ask(const AgentRequest &request, std::stop_token stop) = 0;
 
     // The log outlives the agent's work; nullptr for none.

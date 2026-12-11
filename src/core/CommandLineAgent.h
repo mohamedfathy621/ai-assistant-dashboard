@@ -3,8 +3,10 @@
 #include "core/Agent.h"
 #include "core/Process.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,5 +52,8 @@ std::string startText(const std::string &agent, const AgentRequest &request, con
 
 // "1 minute 5 seconds" style, for the log.
 std::string duration(std::chrono::steady_clock::duration time);
+
+// An ISO 8601 time such as 2026-12-11T21:50:00.5+00:00 or 2026-12-18T03:11:19Z.
+std::optional<std::chrono::system_clock::time_point> parseTime(const std::string &text);
 
 } // namespace core::cli
