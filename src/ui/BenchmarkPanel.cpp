@@ -49,16 +49,36 @@ class BenchmarkDialog : public wxDialog
 {
 public:
     BenchmarkDialog(wxWindow *parent, const wxString &title, const core::Benchmark &benchmark)
-        : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+        : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+          m_rows(benchmark.metrics)
     {
         SetName("benchmark-dialog");
         m_title = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(benchmark.title));
         m_title->SetName("benchmark-title");
-        m_metrics = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(core::metricsText(benchmark.metrics)),
-                                   wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE);
-        m_metrics->SetName("benchmark-metrics");
-        m_title->SetMinSize(FromDIP(wxSize(420, -1)));
-        m_metrics->SetMinSize(FromDIP(wxSize(420, 110)));
+        m_title->SetMinSize(FromDIP(wxSize(480, -1)));
+
+        // One editable row per metric.
+        m_table = new wxDataViewListCtrl(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(480, 160)),
+                                         wxDV_SINGLE | wxDV_ROW_LINES);
+        m_table->SetName("metrics-table");
+        m_table->AppendTextColumn("Success metric", wxDATAVIEW_CELL_EDITABLE, FromDIP(460));
+        for (const core::Metric &metric : m_rows)
+            m_table->AppendItem({wxVariant(wxString::FromUTF8(metric.text))});
+
+        m_add = new wxButton(this, wxID_ANY, "Add");
+        m_remove = new wxButton(this, wxID_ANY, "Remove");
+        m_up = new wxButton(this, wxID_ANY, "Move Up");
+        m_down = new wxButton(this, wxID_ANY, "Move Down");
+        m_add->SetName("add-metric");
+        m_remove->SetName("remove-metric");
+        m_up->SetName("metric-up");
+        m_down->SetName("metric-down");
+        auto *buttons = new wxBoxSizer(wxVERTICAL);
+        for (wxButton *button : {m_add, m_remove, m_up, m_down})
+            buttons->Add(button, wxSizerFlags().Expand().Border(wxBOTTOM, FromDIP(6)));
+        auto *metrics = new wxBoxSizer(wxHORIZONTAL);
+        metrics->Add(m_table, wxSizerFlags(1).Expand());
+        metrics->Add(buttons, wxSizerFlags().Border(wxLEFT, FromDIP(8)));
 
         const auto label = wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
         const auto field = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
@@ -66,34 +86,121 @@ public:
         sizer->Add(new wxStaticText(this, wxID_ANY, "Benchmark"), label);
         sizer->Add(m_title, field);
         sizer->Add(new wxStaticText(this, wxID_ANY,
-                                    "Success metrics: how do you know it is met? One per line (optional)"),
+                                    "Success metrics: how do you know it is met? Press Add for each one (optional)"),
                    label);
-        sizer->Add(m_metrics, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10)));
+        sizer->Add(metrics, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10)));
         sizer->Add(CreateButtonSizer(wxOK | wxCANCEL), wxSizerFlags().Right().Border(wxALL, FromDIP(10)));
         SetSizerAndFit(sizer);
         CentreOnParent();
         m_title->SetFocus();
 
-        Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(!Text(m_title).empty()); }, wxID_OK);
+        Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(!Trimmed(m_title->GetValue()).empty()); },
+             wxID_OK);
+        // A metric still being typed counts when OK is pressed.
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent &event) {
+            FinishEditing();
+            event.Skip();
+        }, wxID_OK);
+        m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AddRow(); });
+        m_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { RemoveRow(); });
+        m_up->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { MoveRow(-1); });
+        m_down->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { MoveRow(+1); });
+        m_table->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent &) { UpdateButtons(); });
+        UpdateButtons();
     }
 
-    // Metrics that stay the same keep whether they are met.
+    // Metrics keep whether they are met, unless they were reworded.
     void Apply(core::Benchmark &benchmark) const
     {
-        benchmark.title = Text(m_title);
-        benchmark.metrics = core::metricsFromText(m_metrics->GetValue().utf8_string(), benchmark.metrics);
+        benchmark.title = Trimmed(m_title->GetValue());
+        benchmark.metrics.clear();
+        for (unsigned row = 0; row < m_rows.size(); ++row) {
+            const std::string text = Trimmed(m_table->GetTextValue(row, 0));
+            if (!text.empty())
+                benchmark.metrics.push_back({text, m_rows[row].met && text == m_rows[row].text});
+        }
         if (!benchmark.metricsMet())
             benchmark.set(core::Check::Done, false);
     }
 
 private:
-    static std::string Text(const wxTextCtrl *field)
+    static std::string Trimmed(wxString text)
     {
-        return field->GetValue().Trim().Trim(false).utf8_string();
+        return text.Trim().Trim(false).utf8_string();
     }
 
+    void FinishEditing()
+    {
+        if (wxDataViewRenderer *renderer = m_table->GetColumn(0)->GetRenderer(); renderer->GetEditorCtrl())
+            renderer->FinishEditing();
+    }
+
+    int SelectedRow() const
+    {
+        return m_table->GetSelectedRow();
+    }
+
+    void SelectRow(int row)
+    {
+        m_table->SelectRow(row);
+        m_table->EnsureVisible(m_table->RowToItem(row));
+        UpdateButtons();
+    }
+
+    void AddRow()
+    {
+        FinishEditing();
+        m_rows.push_back({});
+        m_table->AppendItem({wxVariant(wxString())});
+        const int row = static_cast<int>(m_rows.size()) - 1;
+        SelectRow(row);
+        if (m_table->IsShownOnScreen())
+            m_table->EditItem(m_table->RowToItem(row), m_table->GetColumn(0));
+    }
+
+    void RemoveRow()
+    {
+        FinishEditing();
+        const int row = SelectedRow();
+        if (row == wxNOT_FOUND)
+            return;
+        m_table->DeleteItem(row);
+        m_rows.erase(m_rows.begin() + row);
+        if (!m_rows.empty())
+            SelectRow(std::min(row, static_cast<int>(m_rows.size()) - 1));
+        UpdateButtons();
+    }
+
+    void MoveRow(int direction)
+    {
+        FinishEditing();
+        const int row = SelectedRow();
+        const int target = row + direction;
+        if (row == wxNOT_FOUND || target < 0 || target >= static_cast<int>(m_rows.size()))
+            return;
+        const wxString moved = m_table->GetTextValue(row, 0);
+        m_table->SetTextValue(m_table->GetTextValue(target, 0), row, 0);
+        m_table->SetTextValue(moved, target, 0);
+        std::swap(m_rows[row], m_rows[target]);
+        SelectRow(target);
+    }
+
+    void UpdateButtons()
+    {
+        const int row = SelectedRow();
+        const int count = static_cast<int>(m_rows.size());
+        m_remove->Enable(row != wxNOT_FOUND);
+        m_up->Enable(row != wxNOT_FOUND && row > 0);
+        m_down->Enable(row != wxNOT_FOUND && row + 1 < count);
+    }
+
+    std::vector<core::Metric> m_rows; // the metrics as they were, in the table's order
     wxTextCtrl *m_title;
-    wxTextCtrl *m_metrics;
+    wxDataViewListCtrl *m_table;
+    wxButton *m_add;
+    wxButton *m_remove;
+    wxButton *m_up;
+    wxButton *m_down;
 };
 
 } // namespace

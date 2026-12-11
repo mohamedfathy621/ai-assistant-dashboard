@@ -370,10 +370,27 @@ void testMetrics(const fs::path &dir)
     };
     enum : unsigned { kTitle, kMet, kDone, kReviewed, kMerged };
 
-    // Metrics are typed one per line, and show under their benchmark.
+    // Metrics are rows of a table: Add, Remove and move them. Empty rows are
+    // dropped. They show under their benchmark.
     dialogs.Expect([](wxDialog *dialog) {
         find<wxTextCtrl>(dialog, "benchmark-title")->SetValue("Shop");
-        find<wxTextCtrl>(dialog, "benchmark-metrics")->SetValue("Lists products\n\n  Takes payment \n");
+        auto *table = find<wxDataViewListCtrl>(dialog, "metrics-table");
+        auto *remove = find<wxButton>(dialog, "remove-metric");
+        auto *up = find<wxButton>(dialog, "metric-up");
+        auto *down = find<wxButton>(dialog, "metric-down");
+        CHECK(table->GetItemCount() == 0 && !remove->IsEnabled());
+        for (const char *text : {"  Takes payment ", "Lists products", "", "Wrong"}) {
+            click(find<wxButton>(dialog, "add-metric"));
+            table->SetTextValue(text, table->GetItemCount() - 1, 0);
+        }
+        CHECK(table->GetItemCount() == 4 && table->GetSelectedRow() == 3);
+        CHECK(remove->IsEnabled() && up->IsEnabled() && !down->IsEnabled());
+        click(remove);
+        CHECK(table->GetItemCount() == 3 && table->GetSelectedRow() == 2);
+        table->SelectRow(1);
+        click(up);
+        CHECK(table->GetSelectedRow() == 0 && !up->IsEnabled() && down->IsEnabled());
+        CHECK(table->GetTextValue(0, 0) == "Lists products" && table->GetTextValue(1, 0) == "  Takes payment ");
         return wxID_OK;
     });
     click(find<wxButton>(panel, "add-benchmark"));
@@ -413,14 +430,14 @@ void testMetrics(const fs::path &dir)
     table = saved();
     CHECK(!table.benchmarks[0].done && !table.benchmarks[0].reviewed && table.benchmarks[0].metrics[0].met);
 
-    // Editing keeps the metrics that stay the same, met or not.
+    // Editing keeps whether metrics are met; a reworded one is no longer met.
     panel->SetMet(0, 1, true);
     panel->SetCheck(0, Check::Done, true);
     list->Select(panel->GetItem(0, 1)); // a selected metric stands for its benchmark
     dialogs.Expect([](wxDialog *dialog) {
-        auto *metrics = find<wxTextCtrl>(dialog, "benchmark-metrics");
-        CHECK(metrics->GetValue() == "Lists products\nTakes payment");
-        metrics->SetValue("Lists products\nShips abroad");
+        auto *table = find<wxDataViewListCtrl>(dialog, "metrics-table");
+        CHECK(table->GetItemCount() == 2 && table->GetTextValue(1, 0) == "Takes payment");
+        table->SetTextValue("Ships abroad", 1, 0);
         return wxID_OK;
     });
     click(find<wxButton>(panel, "edit-benchmark"));

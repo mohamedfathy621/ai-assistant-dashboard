@@ -135,32 +135,6 @@ void Benchmark::setMet(std::size_t metric, bool value)
         set(Check::Done, false);
 }
 
-std::string metricsText(const std::vector<Metric> &metrics)
-{
-    std::string text;
-    for (const Metric &metric : metrics)
-        text += (text.empty() ? "" : "\n") + metric.text;
-    return text;
-}
-
-std::vector<Metric> metricsFromText(const std::string &text, const std::vector<Metric> &before)
-{
-    std::vector<Metric> metrics;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        const std::size_t end = std::min(text.find('\n', start), text.size());
-        std::string line = text.substr(start, end - start);
-        const auto first = line.find_first_not_of(" \t\r");
-        line = first == std::string::npos ? "" : line.substr(first, line.find_last_not_of(" \t\r") - first + 1);
-        if (!line.empty()) {
-            const auto old = std::find_if(before.begin(), before.end(), [&](const Metric &m) { return m.text == line; });
-            metrics.push_back({line, old != before.end() && old->met});
-        }
-        start = end + 1;
-    }
-    return metrics;
-}
-
 std::size_t BenchmarkTable::checksMade() const
 {
     std::size_t count = 0;

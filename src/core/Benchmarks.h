@@ -43,12 +43,6 @@ struct Benchmark {
     void setMet(std::size_t metric, bool value);
 };
 
-// Metrics as text, one per line, for editing.
-std::string metricsText(const std::vector<Metric> &metrics);
-// The lines of text as metrics, without empty lines. A line that was already a
-// metric keeps whether it is met.
-std::vector<Metric> metricsFromText(const std::string &text, const std::vector<Metric> &before);
-
 // The benchmark table of one version.
 struct BenchmarkTable {
     bool done = false; // the version as a whole was marked as done

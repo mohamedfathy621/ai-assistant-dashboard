@@ -183,17 +183,6 @@ void testChecks()
     CHECK(measured.metrics.size() == 2);
 }
 
-void testMetricsText()
-{
-    const std::vector<core::Metric> before = {{"Lists products", true}, {"Takes payment"}};
-    CHECK(core::metricsText(before) == "Lists products\nTakes payment");
-    CHECK(core::metricsText({}).empty());
-    const auto after = core::metricsFromText("  Lists products \r\n\n\nShips abroad\nTakes payment", before);
-    CHECK((after == std::vector<core::Metric>{{"Lists products", true}, {"Ships abroad"}, {"Takes payment"}}));
-    CHECK(core::metricsFromText(" \n ", before).empty());
-    CHECK(core::metricsFromText("", {}).empty());
-}
-
 void testBenchmarkFile(const fs::path &dir)
 {
     const fs::path root = dir / "benchmarks";
@@ -344,7 +333,6 @@ int main()
     testProject(dir);
     testSession(dir);
     testChecks();
-    testMetricsText();
     testBenchmarkFile(dir);
     testSettings(dir);
     testAgentLog();
