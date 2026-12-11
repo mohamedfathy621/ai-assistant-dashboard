@@ -226,6 +226,44 @@ bool ProjectPage::DeletePlan(const core::Plan &plan)
     return true;
 }
 
+bool ProjectPage::GenerateFromPlan(const core::Plan &plan)
+{
+    if (plan.version != m_version) {
+        SelectVersion(plan.version);
+        if (plan.version != m_version)
+            return false; // the user stayed
+    }
+    if (!m_benchmarks->IsEditable()) {
+        wxMessageDialog(this, "This version is done, so no benchmarks can be added to it.", "Generate benchmarks",
+                        wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        return false;
+    }
+    GenerateRequest request{m_project.root(), m_version.toString(), PlanRequestFor(m_version).instructions,
+                            m_benchmarks->GetTable().benchmarks, plan.text, plan.title};
+    bool added = false;
+    GenerateBenchmarks(this, m_agentBar, request, m_allowReading, [&](const std::vector<core::Benchmark> &list) {
+        const wxString error = m_benchmarks->AddAll(list);
+        if (!error.empty())
+            return error;
+        added = true;
+        // The new benchmarks, now with ids, are the last ones.
+        const auto &rows = m_benchmarks->GetTable().benchmarks;
+        core::Plan linked = plan;
+        for (std::size_t i = rows.size() - std::min(list.size(), rows.size()); i < rows.size(); ++i)
+            linked.benchmarks.push_back(core::snapshot(rows[i]));
+        try {
+            core::PlanStore(m_project).save(linked);
+        } catch (const std::runtime_error &failure) {
+            return wxString("The benchmarks were added, but not linked to the plan. ") + failure.what();
+        }
+        return wxString();
+    });
+    if (added)
+        PlansChanged();
+    return added;
+}
+
 void ProjectPage::PlansChanged()
 {
     if (m_onPlansChanged)

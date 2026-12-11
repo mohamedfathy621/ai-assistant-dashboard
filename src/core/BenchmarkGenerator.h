@@ -29,11 +29,16 @@ public:
     BenchmarkGenerator(Agent &agent, std::filesystem::path folder, bool allowReading, std::string model = {});
 
     Proposal start(const std::string &instructions, const std::vector<Benchmark> &existing, std::stop_token stop);
+    // Benchmarks for the work that a plan of action sets out, instead of for the
+    // instructions as a whole.
+    Proposal fromPlan(const std::string &instructions, const std::string &plan, const std::vector<Benchmark> &existing,
+                      std::stop_token stop);
     Proposal answer(const std::vector<Answer> &answers, std::stop_token stop);
     // rejected: the proposed benchmarks that the user does not want.
     Proposal revise(const std::string &feedback, const std::vector<Benchmark> &rejected, std::stop_token stop);
 
 private:
+    std::string task(const std::string &intro, const std::string &source, const std::vector<Benchmark> &existing);
     Proposal ask(const std::string &prompt, std::stop_token stop);
 
     Agent &m_agent;

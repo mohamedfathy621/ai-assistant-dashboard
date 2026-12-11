@@ -17,6 +17,9 @@ struct GenerateRequest {
     std::string version;
     std::string instructions;
     std::vector<core::Benchmark> existing;
+    // A plan of action to suggest benchmarks for, instead of the instructions.
+    std::string plan{};
+    std::string planTitle{};
 };
 
 // Lets the agent suggest benchmarks: shows its questions one at a time, then the

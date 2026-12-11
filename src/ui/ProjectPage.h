@@ -49,6 +49,10 @@ public:
     // saved one. Both return true if the plan was saved.
     bool GeneratePlan();
     bool OpenPlan(const core::Plan &plan);
+    // Lets the agent suggest benchmarks for a plan's work. Those added are
+    // linked to the plan. Shows the plan's version first. Returns true if any
+    // were added.
+    bool GenerateFromPlan(const core::Plan &plan);
     // Asks first. Returns true if the plan was deleted.
     bool DeletePlan(const core::Plan &plan);
 

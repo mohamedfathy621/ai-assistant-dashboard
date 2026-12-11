@@ -36,6 +36,9 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_details = new wxButton(this, wxID_ANY, "Details...");
     m_details->SetName("plan-details");
     m_details->SetToolTip("See the benchmarks the plan is for, and what changed since it was written");
+    m_generate = new wxButton(this, wxID_ANY, "Generate Benchmarks...");
+    m_generate->SetName("plan-generate-benchmarks");
+    m_generate->SetToolTip("Let the agent suggest benchmarks for the work in this plan");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_delete->SetName("delete-plan");
 
@@ -44,7 +47,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     header->AddStretchSpacer();
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES); // buttons keep their size
-    for (wxButton *button : {m_open, m_details, m_delete})
+    for (wxButton *button : {m_open, m_details, m_generate, m_delete})
         buttons->Add(button, wxSizerFlags().Border(wxRIGHT | wxBOTTOM, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -71,6 +74,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_list->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent &) { OpenSelected(); });
     m_open->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { OpenSelected(); });
     m_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ShowDetails(); });
+    m_generate->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { GenerateBenchmarks(); });
     m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeleteSelected(); });
     Reload();
 }
@@ -161,6 +165,10 @@ void PlansPanel::UpdateButtons()
     const bool selected = m_page && GetSelection().has_value();
     m_open->Enable(selected);
     m_details->Enable(selected);
+    // Not for a version that is done, whose benchmarks are locked.
+    const auto row = GetSelection();
+    m_generate->Enable(selected && m_page->GetBenchmarkFile().error().empty() &&
+                       !m_page->GetBenchmarkFile().table(m_plans[*row].version).done);
     m_delete->Enable(selected);
 }
 
@@ -182,6 +190,14 @@ void PlansPanel::ShowDetails()
     Reload(); // changes may have been accepted
     if (choice == DetailsChoice::Open)
         m_page->OpenPlan(plan);
+}
+
+void PlansPanel::GenerateBenchmarks()
+{
+    if (const auto row = GetSelection(); row && m_page) {
+        const core::Plan plan = m_plans[*row];
+        m_page->GenerateFromPlan(plan);
+    }
 }
 
 void PlansPanel::DeleteSelected()

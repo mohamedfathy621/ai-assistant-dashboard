@@ -287,6 +287,18 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(fs::is_empty(project));
 
+    // Benchmarks for a plan's work, with the instructions for context.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    core::BenchmarkGenerator fromPlan(claude, project, false);
+    CHECK(fromPlan.fromPlan("Build \"a shop\"", "# Plan\n1. Add a cart.", {{"Existing one", {{"m"}}}}, {})
+              .benchmarks.size() == 2);
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "plan of action") && contains(log, "the benchmarks are for the plan's work only"));
+    CHECK(contains(log, "<plan>\n# Plan\n1. Add a cart.\n</plan>") && contains(log, "Build \"a shop\""));
+    CHECK(contains(log, "Cover everything the plan asks for") && contains(log, "Existing one"));
+    CHECK(!contains(log, "Cover everything the instructions ask for"));
+
     // A plan of action: questions, answers, then changes, in one conversation.
     retried([&] { fs::remove(calls); });
     core::writeTextFile(mode, "questions");

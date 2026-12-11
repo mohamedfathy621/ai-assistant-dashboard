@@ -137,7 +137,9 @@ public:
     void Run(const std::function<wxString(const std::vector<core::Benchmark> &)> &accept)
     {
         const auto first = Ask([this](std::stop_token stop) {
-            return m_generator.start(m_request.instructions, m_request.existing, stop);
+            return m_request.plan.empty()
+                       ? m_generator.start(m_request.instructions, m_request.existing, stop)
+                       : m_generator.fromPlan(m_request.instructions, m_request.plan, m_request.existing, stop);
         });
         if (!first)
             return;
@@ -209,10 +211,16 @@ void GenerateBenchmarks(wxWindow *parent, AgentBar &agentBar, const GenerateRequ
 {
     if (!agentBar.EnsureReady())
         return;
-    const wxString text = wxString::FromUTF8(agentBar.GetAgent().name()) + " will suggest benchmarks for " +
-                          request.version +
-                          ". It receives this version's instructions and existing benchmarks, and your answers and "
-                          "feedback. You review everything before it is added.";
+    const wxString agent = wxString::FromUTF8(agentBar.GetAgent().name());
+    const wxString text =
+        request.plan.empty()
+            ? agent + " will suggest benchmarks for " + request.version +
+                  ". It receives this version's instructions and existing benchmarks, and your answers and "
+                  "feedback. You review everything before it is added."
+            : agent + " will suggest benchmarks for the work in the plan \"" +
+                  wxString::FromUTF8(request.planTitle) + "\" (" + request.version +
+                  "). It receives the plan, this version's instructions and existing benchmarks, and your answers "
+                  "and feedback. You review everything before it is added, and what you add is linked to the plan.";
     if (!AskToStart(parent, agentBar.GetAgent(), "Generate benchmarks", text, "Generate", allowReading))
         return;
     Session(parent, agentBar, request, allowReading).Run(accept);

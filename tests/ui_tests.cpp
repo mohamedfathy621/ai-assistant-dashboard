@@ -1167,6 +1167,34 @@ void testPlansPanel(const fs::path &dir)
         CHECK(saved.text == "# All" && saved.benchmarks.size() == 2 && saved.benchmarks.at(1).title == "Cart");
     }
 
+    // A plan's work can be turned into benchmarks, which are linked to it.
+    plans->Select(1); // Sign in only
+    auto *fromPlan = find<wxButton>(plans, "plan-generate-benchmarks");
+    CHECK(fromPlan->IsEnabled());
+    g_agent.state = core::AgentState::Ready;
+    frame->GetAgentBar()->SelectAgent(1);
+    frame->GetAgentBar()->SelectAgent(0);
+    g_agent.replies = {R"({"questions":[],"benchmarks":[{"title":"Not wanted","metrics":[]},)"
+                       R"({"title":"Password reset","metrics":["Mail arrives"]}]})"};
+    const std::size_t asked = g_agent.requests.size();
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect([](wxDialog *dialog) {
+        // Untick the first suggestion.
+        dynamic_cast<wxCheckBox *>(wxWindow::FindWindowByName(wxCheckBoxNameStr, dialog))->SetValue(false);
+        return wxID_OK;
+    });
+    click(fromPlan);
+    CHECK(g_agent.requests.size() == asked + 1);
+    CHECK(g_agent.requests.back().prompt.find("<plan>\n# S\n</plan>") != std::string::npos);
+    const auto &rows = frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks;
+    CHECK(rows.size() == 3 && rows.back().title == "Password reset");
+    CHECK(plans->GetStatus(1) == "1 benchmark missing"); // Sign in, removed earlier; the new one is linked
+    {
+        const auto linked = core::PlanStore(frame->GetPage(0)->GetProject()).plans().at(1);
+        CHECK(linked.benchmarks.size() == 2 && linked.benchmarks.back().id == rows.back().id);
+    }
+    g_agent.state = core::AgentState::NotInstalled;
+
     // Deleting asks first.
     plans->Select(1);
     auto *remove = find<wxButton>(plans, "delete-plan");

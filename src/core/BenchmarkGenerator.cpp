@@ -17,18 +17,27 @@ const char *const kSchema = R"({
 "type":"object","additionalProperties":false,"required":["title","metrics"],
 "properties":{"title":{"type":"string"},"metrics":{"type":"array","items":{"type":"string"}}}}}}})";
 
+const char *const kFromInstructions =
+    "You turn the instructions for one version of a software project into benchmarks: a short list of results that "
+    "show when the version is finished. Do not carry out the instructions.";
+
+const char *const kFromPlan =
+    "You turn a plan of action for one version of a software project into benchmarks: a short list of results that "
+    "show when the work the plan sets out is finished. Do not carry out the plan. The version's instructions are "
+    "given for context; the benchmarks are for the plan's work only.";
+
 const char *const kTask =
-    R"(You turn the instructions for one version of a software project into benchmarks: a short list of results that show when the version is finished. Do not carry out the instructions.
+    R"(
 
 Each benchmark has:
 - title: one result, in a few plain words
 - metrics: the success metrics, usually 1 to 4. Each is one separate thing a person can check to tell that the benchmark is met, as specifically as the instructions allow. The benchmark counts as met only when every metric is.
 
 Rules:
-- Cover everything the instructions ask for, and add nothing they do not ask for.
+- Cover everything the SOURCE asks for, and add nothing it does not ask for.
 - Keep each benchmark separate and checkable on its own. Most versions need 3 to 12.
 - Do not repeat the existing benchmarks.
-- Write in the language of the instructions.
+- Write in the language of the SOURCE.
 - If something important is missing or unclear, and different answers would lead to different benchmarks, reply with up to 5 short questions and an empty list of benchmarks. Each question must make sense on its own, because the user sees them one at a time.
 - Otherwise reply with the benchmarks and an empty list of questions.
 )";
@@ -86,18 +95,38 @@ BenchmarkGenerator::BenchmarkGenerator(Agent &agent, std::filesystem::path folde
 {
 }
 
-Proposal BenchmarkGenerator::start(const std::string &instructions, const std::vector<Benchmark> &existing,
-                                   std::stop_token stop)
+std::string BenchmarkGenerator::task(const std::string &intro, const std::string &source,
+                                     const std::vector<Benchmark> &existing)
 {
     m_conversation.clear();
     m_questionRounds = 0;
-    std::string prompt = kTask;
+    std::string rules = kTask;
+    for (std::size_t at = rules.find("SOURCE"); at != std::string::npos; at = rules.find("SOURCE", at))
+        rules.replace(at, 6, source);
+    std::string prompt = intro + rules;
     prompt += m_allowReading ? "- You may read the project's files in the current folder, but only if you need them to "
                                "write better benchmarks. You cannot edit or create any files: only reply with the "
                                "benchmarks.\n"
-                             : "- You cannot see the project's files. Work from the instructions alone.\n";
+                             : "- You cannot see the project's files. Work from what you are given.\n";
     prompt += "\nExisting benchmarks:\n" + listOf(existing);
+    return prompt;
+}
+
+Proposal BenchmarkGenerator::start(const std::string &instructions, const std::vector<Benchmark> &existing,
+                                   std::stop_token stop)
+{
+    std::string prompt = task(kFromInstructions, "instructions", existing);
     prompt += "\n\n<instructions>\n" + instructions + "\n</instructions>\n";
+    return ask(prompt, stop);
+}
+
+Proposal BenchmarkGenerator::fromPlan(const std::string &instructions, const std::string &plan,
+                                      const std::vector<Benchmark> &existing, std::stop_token stop)
+{
+    std::string prompt = task(kFromPlan, "plan", existing);
+    prompt += "\n\n<plan>\n" + trimmed(plan) + "\n</plan>\n";
+    if (const std::string context = trimmed(instructions); !context.empty())
+        prompt += "\n<instructions>\n" + context + "\n</instructions>\n";
     return ask(prompt, stop);
 }
 
