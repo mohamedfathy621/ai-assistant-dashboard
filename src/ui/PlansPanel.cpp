@@ -39,6 +39,9 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_generate = new wxButton(this, wxID_ANY, "Generate Benchmarks...");
     m_generate->SetName("plan-generate-benchmarks");
     m_generate->SetToolTip("Let the agent suggest benchmarks for the work in this plan");
+    m_writeTests = new wxButton(this, wxID_ANY, "Write Tests...");
+    m_writeTests->SetName("plan-write-tests");
+    m_writeTests->SetToolTip("Let the agent write test files that check the plan's success metrics");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_delete->SetName("delete-plan");
 
@@ -47,7 +50,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     header->AddStretchSpacer();
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES); // buttons keep their size
-    for (wxButton *button : {m_open, m_details, m_generate, m_delete})
+    for (wxButton *button : {m_open, m_details, m_generate, m_writeTests, m_delete})
         buttons->Add(button, wxSizerFlags().Border(wxRIGHT | wxBOTTOM, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -75,6 +78,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_open->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { OpenSelected(); });
     m_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ShowDetails(); });
     m_generate->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { GenerateBenchmarks(); });
+    m_writeTests->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { WriteTests(); });
     m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeleteSelected(); });
     Reload();
 }
@@ -165,6 +169,7 @@ void PlansPanel::UpdateButtons()
     const bool selected = m_page && GetSelection().has_value();
     m_open->Enable(selected);
     m_details->Enable(selected);
+    m_writeTests->Enable(selected && m_plans[*GetSelection()].error.empty());
     // Not for a version that is done, whose benchmarks are locked.
     const auto row = GetSelection();
     m_generate->Enable(selected && m_page->GetBenchmarkFile().error().empty() &&
@@ -197,6 +202,14 @@ void PlansPanel::GenerateBenchmarks()
     if (const auto row = GetSelection(); row && m_page) {
         const core::Plan plan = m_plans[*row];
         m_page->GenerateFromPlan(plan);
+    }
+}
+
+void PlansPanel::WriteTests()
+{
+    if (const auto row = GetSelection(); row && m_page) {
+        const core::Plan plan = m_plans[*row];
+        m_page->WriteTests(plan);
     }
 }
 

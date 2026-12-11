@@ -5,6 +5,7 @@
 #include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
+#include "ui/WriteTests.h"
 
 #include <wx/splitter.h>
 #include <wx/textdlg.h>
@@ -262,6 +263,16 @@ bool ProjectPage::GenerateFromPlan(const core::Plan &plan)
     if (added)
         PlansChanged();
     return added;
+}
+
+bool ProjectPage::WriteTests(const core::Plan &plan)
+{
+    core::Plan updated = plan;
+    const auto benchmarks = core::benchmarksOf(plan, m_file.table(plan.version));
+    const bool written = ::WriteTests(this, m_agentBar, m_project, PlanRequestFor(plan.version).instructions, updated,
+                                      benchmarks, m_allowReading);
+    PlansChanged(); // files may have been written even if the plan was not saved
+    return written;
 }
 
 void ProjectPage::PlansChanged()

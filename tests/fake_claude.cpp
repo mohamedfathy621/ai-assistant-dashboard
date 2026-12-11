@@ -68,6 +68,7 @@ std::string failure(const std::string &fields)
 }
 
 bool g_planSchema = false; // the answer asked for is a plan
+bool g_testSchema = false; // the answer asked for is test files
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
@@ -97,6 +98,29 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    // Test files for a plan, when the answer asked for has them: one good, one
+    // outside the project, and one with backslashes that checks a metric twice.
+    if (g_testSchema) {
+        if (prompt.find("<feedback>") != std::string::npos)
+            std::cout << reply(R"({"questions":[],"notes":"","tests":[{"file":"tests/revised_test.py",)"
+                               R"("content":"pass\n","command":"python tests/revised_test.py","metrics":[]}]})");
+        else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
+            std::cout << reply(R"({"questions":["Which test framework?"],"notes":"","tests":[]})");
+        else if (mode == "no-tests")
+            std::cout << reply(R"({"questions":[],"notes":"Only a person can check these.","tests":[]})");
+        else
+            std::cout << reply(
+                R"({"questions":[],"notes":"Payment needs a person to check.","tests":[)"
+                R"({"file":"./tests/test_shop.py","content":"def test_list():\n    assert True\n",)"
+                R"("command":"python -m pytest tests/test_shop.py",)"
+                R"("metrics":[{"benchmark":"b-shop","metric":"Lists products"},{"benchmark":"b-gone","metric":"x"},)"
+                R"({"benchmark":"b-shop","metric":"Not a metric"}]},)"
+                R"({"file":"..\\outside.py","content":"x","command":"python x","metrics":[]},)"
+                R"({"file":"tests\\sign_in_test.py","content":"ok","command":"python tests/sign_in_test.py",)"
+                R"("metrics":[{"benchmark":"b-sign","metric":"Works"},{"benchmark":"b-sign","metric":"Works"}]}]})");
+        return 0;
+    }
 
     // A plan of action, when the answer asked for has one.
     if (g_planSchema) {
@@ -262,5 +286,7 @@ int wmain(int argc, wchar_t **argv)
     calls.close();
     g_planSchema = std::any_of(arguments.begin(), arguments.end(),
                                [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
+    g_testSchema = std::any_of(arguments.begin(), arguments.end(),
+                               [](const std::wstring &argument) { return argument.find(L"\"tests\"") != std::wstring::npos; });
     return answerPrompt(mode, prompt);
 }

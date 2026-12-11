@@ -13,6 +13,7 @@
 #include "ui/MainFrame.h"
 #include "ui/PlanDetails.h"
 #include "ui/PlansPanel.h"
+#include "ui/WriteTests.h"
 #include "ui/ProjectPage.h"
 #include "ui/UsagePanel.h"
 #include "ui/WorkDialog.h"
@@ -1193,6 +1194,59 @@ void testPlansPanel(const fs::path &dir)
         const auto linked = core::PlanStore(frame->GetPage(0)->GetProject()).plans().at(1);
         CHECK(linked.benchmarks.size() == 2 && linked.benchmarks.back().id == rows.back().id);
     }
+    // Test files for a plan: reviewed, then only new ones are written, inside
+    // the project, and added to the plan with their commands.
+    plans->Select(0);
+    const fs::path oneRoot = frame->GetPage(0)->GetProject().root();
+    core::writeTextFile(oneRoot / "tests" / "existing_test.py", "mine");
+    const std::string shopId = frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks.at(0).id;
+    g_agent.replies = {R"({"questions":[],"notes":"Cart totals need a person.","tests":[)"
+                       R"({"file":"tests/shop_test.py","content":"assert True\n","command":"python tests/shop_test.py",)"
+                       R"("metrics":[{"benchmark":")" + shopId + R"(","metric":"Lists products"}]},)"
+                       R"({"file":"tests/existing_test.py","content":"x","command":"python x","metrics":[]}]})"};
+    auto *writeTests = find<wxButton>(plans, "plan-write-tests");
+    CHECK(writeTests->IsEnabled());
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kTestsReviewName);
+        auto *files = find<wxCheckListBox>(dialog, "test-files");
+        CHECK(files->GetCount() == 2 && files->IsChecked(0) && !files->IsChecked(1));
+        CHECK(files->GetString(1) == "tests/existing_test.py (exists)");
+        CHECK(find<wxStaticText>(dialog, "test-notes")->GetLabel().Contains("Cart totals need a person."));
+        CHECK(find<wxStaticText>(dialog, "test-metrics")->GetLabel().Contains("Shop, edited: Lists products"));
+        CHECK(find<wxTextCtrl>(dialog, "test-content")->GetValue() == "assert True\n");
+        // An existing file cannot be chosen.
+        files->Check(1, true);
+        wxCommandEvent toggled(wxEVT_CHECKLISTBOX, files->GetId());
+        toggled.SetEventObject(files);
+        toggled.SetInt(1);
+        files->ProcessWindowEvent(toggled);
+        CHECK(!files->IsChecked(1));
+        // The command can be changed before it is saved.
+        find<wxTextCtrl>(dialog, "test-command")->SetValue("py -m pytest tests/shop_test.py");
+        CHECK(find<wxButton>(dialog, "write-tests")->GetLabel() == "Write 1 File");
+        return wxID_OK;
+    });
+    click(writeTests);
+    CHECK(core::readTextFile(oneRoot / "tests" / "shop_test.py") == "assert True\n");
+    CHECK(core::readTextFile(oneRoot / "tests" / "existing_test.py") == "mine");
+    {
+        const auto withTests = core::PlanStore(frame->GetPage(0)->GetProject()).plans().at(0);
+        CHECK(withTests.tests.size() == 1 && withTests.tests.at(0).file == "tests/shop_test.py");
+        CHECK(withTests.tests.at(0).command == "py -m pytest tests/shop_test.py");
+        CHECK((withTests.tests.at(0).metrics == std::vector<core::MetricRef>{{shopId, "Lists products"}}));
+    }
+    CHECK(std::any_of(g_log.entries().begin(), g_log.entries().end(), [](const core::LogEntry &entry) {
+        return entry.text == "Wrote tests/shop_test.py for the plan \"Everything\".";
+    }));
+    // Tests that are not wanted are dropped once the user confirms.
+    g_agent.replies = {R"({"questions":[],"notes":"","tests":[{"file":"tests/more_test.py","content":"x",)"
+                       R"("command":"python tests/more_test.py","metrics":[]}]})"};
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(wxID_CANCEL);
+    dialogs.Expect(wxID_YES); // discard
+    click(writeTests);
+    CHECK(!fs::exists(oneRoot / "tests" / "more_test.py"));
     g_agent.state = core::AgentState::NotInstalled;
 
     // Deleting asks first.

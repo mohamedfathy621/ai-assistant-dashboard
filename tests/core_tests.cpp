@@ -382,6 +382,9 @@ void testPlans(const fs::path &dir)
     CHECK(check.summary() == "1 benchmark edited, 1 missing, 1 new");
     CHECK(check.links.at(1).state == core::LinkState::Missing && !check.links.at(1).current);
     CHECK(check.added.size() == 1 && check.added.at(0).title == "New one");
+    CHECK(core::benchmarksOf(all, changed).size() == 2);
+    CHECK(core::benchmarksOf(some, table).size() == 1 && core::benchmarksOf(some, table).at(0).title == "Sign in");
+    CHECK(core::benchmarksOf(some, changed).empty());
     // A plan for some benchmarks does not count new ones.
     check = core::checkPlan(some, changed);
     CHECK(check.summary() == "1 benchmark missing" && check.added.empty());

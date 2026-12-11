@@ -4,7 +4,9 @@
 #include "core/ClaudeCode.h"
 #include "core/CommandLineAgent.h"
 #include "core/PlanGenerator.h"
+#include "core/Plans.h"
 #include "core/Process.h"
+#include "core/TestWriter.h"
 #include "core/TextFile.h"
 
 #include <windows.h>
@@ -454,6 +456,82 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(cancels([&](std::stop_token stop) { open.start("x", {}, stop); }));
 }
 
+void testTestPaths()
+{
+    using core::safeTestPath;
+    CHECK(safeTestPath("tests/test_a.py") == "tests/test_a.py");
+    CHECK(safeTestPath("tests\\unit\\a_test.cpp") == "tests/unit/a_test.cpp");
+    CHECK(safeTestPath("./a.py") == "a.py");
+    CHECK(safeTestPath("\xD8\xA7/a.py") == "\xD8\xA7/a.py");
+    const char *const bad[] = {"", "/etc/x", "C:/x.py", "C:x.py", "../x.py", "tests/../../x.py", "tests/./x.py",
+                               "tests//x.py", "tests/", ".ai-dashboard/x.py", ".GIT/hooks/pre-commit", "a?.py",
+                               "a.py.", "\\\\server\\share\\x.py"};
+    for (const char *path : bad)
+        CHECK(!safeTestPath(path));
+}
+
+void testWritingTests(const fs::path &fake, const fs::path &dir)
+{
+    const fs::path mode = fake.parent_path() / "mode.txt";
+    const fs::path calls = fake.parent_path() / "calls.txt";
+    const fs::path project = dir / L"tests \x0645 project";
+    fs::create_directories(project);
+    core::ClaudeCode claude({[fake] { return fake; }, fake, {}});
+    std::vector<core::Benchmark> benchmarks = {{"Shop", {{"Lists products"}, {"Takes payment"}}},
+                                               {"Sign in", {{"Works", true}}}};
+    benchmarks.at(0).id = "b-shop";
+    benchmarks.at(1).id = "b-sign";
+    core::Plan plan{{1, 0, 0}, "", "Shop", true, {}, {{"tests/old_test.py", "python tests/old_test.py", {}}},
+                    0, "# Plan\n1. Build the shop.", ""};
+
+    // Questions, then test files: only safe paths, and only real metrics, once.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "questions");
+    core::TestWriter writer(claude, project, true, "sonnet");
+    auto proposal = writer.start("Build \"a shop\"", plan, benchmarks, {});
+    CHECK(proposal.questions.size() == 1 && proposal.files.empty());
+    proposal = writer.answer({{"Which test framework?", "pytest"}}, {});
+    CHECK(proposal.questions.empty() && proposal.files.size() == 2);
+    const core::TestFile shop = proposal.files.at(0);
+    CHECK(shop.test.file == "tests/test_shop.py" && shop.test.command == "python -m pytest tests/test_shop.py");
+    CHECK(shop.content == "def test_list():\n    assert True\n");
+    CHECK((shop.test.metrics == std::vector<core::MetricRef>{{"b-shop", "Lists products"}}));
+    const core::TestFile signIn = proposal.files.at(1);
+    CHECK(signIn.test.file == "tests/sign_in_test.py" && signIn.test.metrics.size() == 1);
+    CHECK(contains(proposal.notes, "Payment needs a person") && contains(proposal.notes, "..\\outside.py"));
+    proposal = writer.revise("Fewer", {});
+    CHECK(proposal.files.size() == 1 && proposal.files.at(0).test.file == "tests/revised_test.py");
+
+    std::string log = core::readTextFile(calls);
+    CHECK(contains(log, "automated tests") && contains(log, "\"id\": \"b-shop\"") && contains(log, "Takes payment"));
+    CHECK(contains(log, "<plan>\n# Plan\n1. Build the shop.\n</plan>") && contains(log, "Build \"a shop\""));
+    CHECK(contains(log, "tests/old_test.py (python tests/old_test.py)")); // not repeated
+    CHECK(contains(log, "You cannot edit or create any files") && contains(log, "[--tools] [Read,Glob,Grep]"));
+    CHECK(contains(log, "Answer: pytest") && contains(log, "Fewer") && contains(log, "[--resume] [session-1]"));
+    CHECK(fs::is_empty(project));
+
+    core::writeTextFile(mode, "no-tests");
+    CHECK(contains(errorOf([&] { writer.start("x", plan, benchmarks, {}); }), "Only a person can check these"));
+
+    // Writing: new files only, all or none, added to the plan's tests.
+    core::writeTextFile(mode, "ready");
+    proposal = writer.start("x", plan, benchmarks, {});
+    {
+        // The plan must be saved for its tests to be kept.
+        const core::Project where(project);
+        core::PlanStore(where).save(plan);
+        core::writeTextFile(project / "tests" / "sign_in_test.py", "mine");
+        CHECK(contains(errorOf([&] { core::writeTests(where, plan, proposal.files); }), "already exists"));
+        CHECK(!fs::exists(project / "tests" / "test_shop.py") && plan.tests.size() == 1);
+        CHECK(core::readTextFile(project / "tests" / "sign_in_test.py") == "mine");
+        core::writeTests(where, plan, {proposal.files.at(0)});
+        CHECK(core::readTextFile(project / "tests" / "test_shop.py") == proposal.files.at(0).content);
+        CHECK(plan.tests.size() == 2 && plan.tests.at(1) == proposal.files.at(0).test);
+        CHECK(core::PlanStore(where).load(plan.version, plan.id)->tests == plan.tests);
+        CHECK(contains(errorOf([&] { core::writeTests(where, plan, {proposal.files.at(0)}); }), "already exists"));
+    }
+}
+
 } // namespace
 
 int wmain(int, wchar_t **argv)
@@ -463,9 +541,11 @@ int wmain(int, wchar_t **argv)
     const fs::path fake = dir / "fake" / "claude.exe";
     fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "claude.exe", fake);
     testTimes();
+    testTestPaths();
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);
+    testWritingTests(fake, dir);
 
     fs::create_directories(dir / "fake-agy");
     const fs::path agy = dir / "fake-agy" / "agy.exe";

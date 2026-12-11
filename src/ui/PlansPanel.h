@@ -39,6 +39,7 @@ private:
     void OpenSelected();
     void ShowDetails();
     void GenerateBenchmarks();
+    void WriteTests();
     void DeleteSelected();
 
     ProjectPage *m_page = nullptr;
@@ -51,5 +52,6 @@ private:
     wxButton *m_open = nullptr;
     wxButton *m_details = nullptr;
     wxButton *m_generate = nullptr;
+    wxButton *m_writeTests = nullptr;
     wxButton *m_delete = nullptr;
 };

@@ -79,6 +79,9 @@ std::vector<std::string> changesOf(const PlannedBenchmark &planned, const Benchm
 
 // Compares a plan with its version's benchmarks, by id. No agent is needed.
 PlanCheck checkPlan(const Plan &plan, const BenchmarkTable &table);
+// The benchmarks the plan is for, as they are now: all of the version's, or
+// those it links to that still exist.
+std::vector<Benchmark> benchmarksOf(const Plan &plan, const BenchmarkTable &table);
 // Makes the plan agree with the benchmarks as they are now: edited ones are
 // taken as they are, missing ones dropped, and added ones included.
 void acceptChanges(Plan &plan, const BenchmarkTable &table);

@@ -18,6 +18,7 @@ add_library(dashboard_core STATIC
     src/core/CommandLineAgent.cpp
     src/core/PlanGenerator.cpp
     src/core/Plans.cpp
+    src/core/TestWriter.cpp
     src/core/Process.cpp
     src/core/Project.cpp
     src/core/Session.cpp
@@ -41,6 +42,7 @@ add_library(dashboard_ui STATIC
     src/ui/PlanDetails.cpp
     src/ui/PlansPanel.cpp
     src/ui/UsagePanel.cpp
+    src/ui/WriteTests.cpp
     src/ui/MainFrame.cpp
     src/ui/ProjectPage.cpp
     src/ui/WorkDialog.cpp)

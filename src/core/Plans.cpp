@@ -184,6 +184,19 @@ PlanCheck checkPlan(const Plan &plan, const BenchmarkTable &table)
     return check;
 }
 
+std::vector<Benchmark> benchmarksOf(const Plan &plan, const BenchmarkTable &table)
+{
+    if (plan.allBenchmarks)
+        return table.benchmarks;
+    std::vector<Benchmark> result;
+    for (const Benchmark &benchmark : table.benchmarks) {
+        if (std::any_of(plan.benchmarks.begin(), plan.benchmarks.end(),
+                        [&](const PlannedBenchmark &planned) { return planned.id == benchmark.id; }))
+            result.push_back(benchmark);
+    }
+    return result;
+}
+
 void acceptChanges(Plan &plan, const BenchmarkTable &table)
 {
     const PlanCheck check = checkPlan(plan, table);
