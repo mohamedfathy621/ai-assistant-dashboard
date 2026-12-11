@@ -26,6 +26,7 @@ The plan is Markdown:
 Rules:
 - Cover every benchmark and every success metric, and add no work they do not need.
 - Benchmarks that are done, and metrics that are met, need no more work.
+- Name files by their path inside the project folder, such as src/main.cpp, as plain text rather than links.
 - Write in the language of the instructions.
 - If something important is missing or unclear, and different answers would lead to a different plan, reply with up to 5 short questions and an empty plan. Each question must make sense on its own, because the user sees them one at a time.
 - Otherwise reply with the plan and an empty list of questions.
