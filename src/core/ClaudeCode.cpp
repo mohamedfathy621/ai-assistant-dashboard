@@ -282,6 +282,11 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
         L"--safe-mode", L"--restricted", L"--strict-mcp-config",
         L"--permission-mode", L"dontAsk", L"--permission-prompts", L"none",
         L"--tools", request.allowReading ? L"Read,Glob,Grep" : L""};
+    // In dontAsk mode a tool is refused unless it is allowed as well.
+    if (request.allowReading) {
+        arguments.push_back(L"--allowedTools");
+        arguments.push_back(L"Read,Glob,Grep");
+    }
     if (!request.model.empty()) {
         arguments.push_back(L"--model");
         arguments.push_back(wide(request.model));
