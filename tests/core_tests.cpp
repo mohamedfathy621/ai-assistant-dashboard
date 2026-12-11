@@ -183,6 +183,13 @@ void testChecks()
     CHECK(measured.metrics.size() == 2);
 }
 
+core::BenchmarkTable withoutIds(core::BenchmarkTable table)
+{
+    for (core::Benchmark &benchmark : table.benchmarks)
+        benchmark.id.clear();
+    return table;
+}
+
 void testBenchmarkFile(const fs::path &dir)
 {
     const fs::path root = dir / "benchmarks";
@@ -201,8 +208,24 @@ void testBenchmarkFile(const fs::path &dir)
     file.save({0, 0, 1}, first);
     const core::BenchmarkFile reread(project);
     CHECK((reread.versions() == std::vector<Version>{{0, 0, 1}, {0, 0, 2}}));
-    CHECK(reread.table({0, 0, 1}) == first);
-    CHECK(reread.table({0, 0, 2}) == second);
+    CHECK(withoutIds(reread.table({0, 0, 1})) == first);
+    CHECK(withoutIds(reread.table({0, 0, 2})) == second);
+    // Saving gives each benchmark an id, unique in the file, that stays.
+    {
+        const auto a = reread.table({0, 0, 1}).benchmarks;
+        const auto b = reread.table({0, 0, 2}).benchmarks;
+        CHECK(a.at(0).id.starts_with("b-") && a.at(0).id.size() == 10);
+        CHECK(a.at(0).id != b.at(0).id && b.at(0).id != b.at(1).id);
+        auto moved = reread.table({0, 0, 2});
+        std::swap(moved.benchmarks.at(0), moved.benchmarks.at(1));
+        moved.benchmarks.at(0).title = "c edited";
+        moved.benchmarks.push_back({"new", {}});
+        file.save({0, 0, 2}, moved);
+        const auto after = core::BenchmarkFile(project).table({0, 0, 2}).benchmarks;
+        CHECK(after.at(0).id == b.at(1).id && after.at(1).id == b.at(0).id);
+        CHECK(!after.at(2).id.empty() && after.at(2).id != a.at(0).id && after.at(2).id != b.at(0).id);
+        file.save({0, 0, 2}, second);
+    }
     CHECK(core::readTextFile(path).find("\"currentVersion\": \"V-0.0.2\"") != std::string::npos);
 
     // Changes by another program are noticed, never overwritten.
@@ -268,6 +291,22 @@ void testBenchmarkFile(const fs::path &dir)
     writeBytes(path, edited);
     CHECK(file.refresh());
     CHECK(file.error().empty());
+
+    // Benchmarks from earlier versions, or written by hand, get ids when read,
+    // the same ones each time, written back to the file. A copied id is replaced.
+    const std::string noIds = R"({"versions": {"V-0.0.1": {"benchmarks": [
+        {"title": "one"}, {"title": "two", "id": "b-mine"}, {"title": "copy", "id": "b-mine"}]}}})";
+    writeBytes(path, noIds);
+    CHECK(file.refresh());
+    const auto rows = file.table({0, 0, 1}).benchmarks;
+    CHECK(!rows.at(0).id.empty() && rows.at(1).id == "b-mine");
+    CHECK(!rows.at(2).id.empty() && rows.at(2).id != "b-mine" && rows.at(2).id != rows.at(0).id);
+    const std::string written = core::readTextFile(path);
+    CHECK(written.find("\"id\": \"" + rows.at(0).id + "\"") != std::string::npos);
+    CHECK(written.find("\"id\": \"" + rows.at(2).id + "\"") != std::string::npos);
+    CHECK(!file.refresh());
+    writeBytes(path, noIds);
+    CHECK(core::BenchmarkFile(project).table({0, 0, 1}).benchmarks == rows);
 }
 
 } // namespace

@@ -28,6 +28,9 @@ struct Benchmark {
     bool done = false;
     bool reviewed = false;
     bool merged = false;
+    // Stays the same when the benchmark is edited or moved, so that plans can
+    // find it. Empty until it is first saved, which gives it one.
+    std::string id{};
 
     bool operator==(const Benchmark &) const = default;
 
@@ -72,17 +75,20 @@ public:
     // Why the file could not be read, or empty. It is never overwritten then.
     const std::string &error() const { return m_error; }
 
-    // Versions in the file, oldest first.
+    // Versions in the file, oldest first. Benchmarks read from it always have
+    // ids: those that had none get one, which is written back if possible.
     std::vector<Version> versions() const;
     // An empty table if the version is not in the file.
     BenchmarkTable table(const Version &version) const;
-    // Throws std::runtime_error if nothing was written.
+    // Benchmarks without an id get a new one. Throws std::runtime_error if
+    // nothing was written.
     void save(const Version &version, const BenchmarkTable &table);
 
 private:
     struct Document;
 
     std::optional<std::string> readDisk() const;
+    void writeIds();
 
     const Project &m_project;
     std::optional<std::string> m_text; // file contents; nullopt if there is no file
