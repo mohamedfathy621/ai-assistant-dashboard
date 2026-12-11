@@ -104,13 +104,13 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
         Sleep(60000);
 
     if (prompt.find("<feedback>") != std::string::npos)
-        printResult(success(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metric":"As you asked"}]})"));
+        printResult(success(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metrics":["As you asked"]}]})"));
     else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
         printResult(success(R"({"questions":["Who will use the app?","Which languages should it support?"],"benchmarks":[]})"));
     else
         printResult(success(R"({"questions":[],"benchmarks":[)"
-                            R"({"title":"Users can sign in","metric":"A new user signs in within one minute"},)"
-                            R"({"title":"صفحة المنتجات","metric":"Shows every product"}]})"));
+                            R"({"title":"Users can sign in","metrics":["A new user signs in within one minute","A wrong password shows an error"]},)"
+                            R"({"title":"صفحة المنتجات","metrics":["Shows every product"]}]})"));
     return 0;
 }
 

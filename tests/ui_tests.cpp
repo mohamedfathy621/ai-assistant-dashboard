@@ -459,8 +459,8 @@ void testGenerating(const fs::path &dir)
 {
     const fs::path root = dir / "generating";
     fs::create_directories(root);
-    const std::string two = R"({"questions":[],"benchmarks":[{"title":"A","metric":"a"},{"title":"B","metric":"b"}]})";
-    const std::string one = R"({"questions":[],"benchmarks":[{"title":"C","metric":"c"}]})";
+    const std::string two = R"({"questions":[],"benchmarks":[{"title":"A","metrics":["a"]},{"title":"B","metrics":["b"]}]})";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"C","metrics":["c"]}]})";
     const std::string questions = R"({"questions":["First?","Second?"],"benchmarks":[]})";
 
     DialogAnswers dialogs;
@@ -588,7 +588,7 @@ void testChoosingAgents(const fs::path &dir)
     const fs::path root = dir / "agents";
     fs::create_directories(root);
     const fs::path session = dir / "agents-session.txt";
-    const std::string one = R"({"questions":[],"benchmarks":[{"title":"From other","metric":"m"}]})";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"From other","metrics":["m"]}]})";
 
     DialogAnswers dialogs;
     auto *frame = newFrame(session);
@@ -672,7 +672,7 @@ void testModelsAndLog(const fs::path &dir)
     const fs::path root = dir / "models";
     fs::create_directories(root);
     const fs::path session = dir / "models-session.txt";
-    const std::string one = R"({"questions":[],"benchmarks":[{"title":"T","metric":"m"}]})";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"T","metrics":["m"]}]})";
     const auto settings = [&] { return core::SettingsFile(settingsFor(session)).get(); };
 
     DialogAnswers dialogs;

@@ -14,15 +14,15 @@ const char *const kSchema = R"({
 "properties":{
 "questions":{"type":"array","items":{"type":"string"}},
 "benchmarks":{"type":"array","items":{
-"type":"object","additionalProperties":false,"required":["title","metric"],
-"properties":{"title":{"type":"string"},"metric":{"type":"string"}}}}}})";
+"type":"object","additionalProperties":false,"required":["title","metrics"],
+"properties":{"title":{"type":"string"},"metrics":{"type":"array","items":{"type":"string"}}}}}}})";
 
 const char *const kTask =
     R"(You turn the instructions for one version of a software project into benchmarks: a short list of results that show when the version is finished. Do not carry out the instructions.
 
 Each benchmark has:
 - title: one result, in a few plain words
-- metric: how a person can check that it is met, as specifically as the instructions allow
+- metrics: the success metrics, usually 1 to 4. Each is one separate thing a person can check to tell that the benchmark is met, as specifically as the instructions allow. The benchmark counts as met only when every metric is.
 
 Rules:
 - Cover everything the instructions ask for, and add nothing they do not ask for.
@@ -42,8 +42,12 @@ std::string trimmed(const std::string &text)
 std::string listOf(const std::vector<Benchmark> &benchmarks)
 {
     Json list = Json::array();
-    for (const Benchmark &benchmark : benchmarks)
-        list.push_back({{"title", benchmark.title}, {"metric", metricsText(benchmark.metrics)}});
+    for (const Benchmark &benchmark : benchmarks) {
+        Json metrics = Json::array();
+        for (const Metric &metric : benchmark.metrics)
+            metrics.push_back(metric.text);
+        list.push_back({{"title", benchmark.title}, {"metrics", std::move(metrics)}});
+    }
     return list.dump(1);
 }
 
@@ -59,7 +63,10 @@ Proposal parse(const std::string &text)
         for (const Json &item : json.at("benchmarks")) {
             Benchmark benchmark;
             benchmark.title = trimmed(item.at("title").get<std::string>());
-            benchmark.metrics = metricsFromText(item.at("metric").get<std::string>(), {});
+            for (const Json &metric : item.at("metrics")) {
+                if (const std::string text = trimmed(metric.get<std::string>()); !text.empty())
+                    benchmark.metrics.push_back({text});
+            }
             if (!benchmark.title.empty())
                 proposal.benchmarks.push_back(std::move(benchmark));
         }

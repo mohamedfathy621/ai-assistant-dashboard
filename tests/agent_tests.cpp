@@ -211,10 +211,14 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(proposal.questions.size() == 2 && proposal.benchmarks.empty());
     proposal = closed.answer({{"Who will use the app?", "Students"}, {"Which languages?", " "}}, {});
     CHECK(proposal.questions.empty() && proposal.benchmarks.size() == 2);
+    CHECK(proposal.benchmarks.at(0).metrics.size() == 2 && proposal.benchmarks.at(1).metrics.size() == 1);
+    CHECK(proposal.benchmarks.at(0).metrics.at(1).text == "A wrong password shows an error");
+    CHECK(!proposal.benchmarks.at(0).metrics.at(0).met);
     proposal = closed.revise("Split it", {proposal.benchmarks.at(0)}, {});
     CHECK(proposal.benchmarks.at(0).title == "Revised benchmark");
 
     std::string log = core::readTextFile(calls);
+    CHECK(contains(log, "\"metrics\"") && contains(log, "\"m\""));
     CHECK(contains(log, "Build \"a shop\"") && contains(log, "Existing one"));
     CHECK(contains(log, "Answer: Students") && contains(log, "you decide"));
     CHECK(contains(log, "Split it") && contains(log, "Users can sign in"));
