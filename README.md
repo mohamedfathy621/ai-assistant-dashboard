@@ -9,14 +9,17 @@ The roadmap is in [archticure.md](archticure.md).
 - Browse each project's files.
 - Type instructions for each version, or load them from a `.txt` or `.md` file.
 - Keep a benchmark table for each version, checked in order: done, reviewed, merged.
+- Give each benchmark success metrics, listed under it, which can each be marked met.
 - Mark a version as done when every check is made, then start the next one.
 - Reopen the last folders on startup.
-- Optionally, let an AI agent suggest benchmarks from the instructions.
+- Optionally, let an AI agent suggest benchmarks from the instructions, and write a plan
+  of action for meeting them.
 
 Everything is saved inside the project, where agents can read it too:
 
     <project>/.ai-dashboard/instructions/V-0.0.1.md   when you press Save
     <project>/.ai-dashboard/benchmarks.json           after every change
+    <project>/.ai-dashboard/plans/V-0.0.1.md          when you save a plan
 
 ```json
 {
@@ -27,7 +30,10 @@ Everything is saved inside the project, where agents can read it too:
       "benchmarks": [
         {
           "title": "Login works",
-          "metric": "All login tests pass",
+          "metrics": [
+            { "text": "All login tests pass", "met": true },
+            { "text": "A wrong password shows an error", "met": true }
+          ],
           "done": true,
           "reviewed": false,
           "merged": false
@@ -37,6 +43,12 @@ Everything is saved inside the project, where agents can read it too:
   }
 }
 ```
+
+Each benchmark row expands to show its success metrics, each with a **Met** box, and can
+be collapsed again. A benchmark can only be marked done once all its metrics are met, and
+a metric that is no longer met clears its checks. In **Add...** and **Edit...**, write
+the metrics one per line. Files from earlier versions, which had one `metric` per
+benchmark, are read with that metric not yet met.
 
 The list of open folders is kept in `%APPDATA%\AI Assistant Dashboard\session.txt`, and
 the chosen agent, each agent's model and whether the agent log is shown in
@@ -65,8 +77,14 @@ Press **Generate...** to get suggestions. The agent may ask questions first. You
 choose which suggestions to add, or describe what to change. Nothing is saved until you
 accept.
 
-The agent receives the version's instructions, its existing benchmarks, and your answers
-and feedback. It can only read project files if you allow it, and it can never run
+Press **Generate Plan...** for a plan of action: the steps an agent will follow to meet
+the version's benchmarks and their metrics. Again the agent may ask questions first. You
+can edit the plan, ask for changes, and **Save** it as Markdown in the project; replacing
+a saved plan asks first. **Open Plan** shows the saved plan, to edit it or ask for
+changes again. A version that is done gets no new plan.
+
+The agent receives the version's instructions, its benchmarks, any plan it is asked to
+change, and your answers and feedback. It can only read project files if you allow it, and it can never run
 commands. Agents always work with your own plan: API keys set in the environment
 (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and similar) are hidden from them.
 
