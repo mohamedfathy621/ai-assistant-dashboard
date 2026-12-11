@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/AgentLog.h"
 #include "core/Benchmarks.h"
+#include "core/Plans.h"
 #include "core/Project.h"
 #include "core/Session.h"
 #include "core/Settings.h"
@@ -309,6 +310,108 @@ void testBenchmarkFile(const fs::path &dir)
     CHECK(core::BenchmarkFile(project).table({0, 0, 1}).benchmarks == rows);
 }
 
+void testPlans(const fs::path &dir)
+{
+    const fs::path root = dir / "plans";
+    fs::create_directories(root);
+    const Project project(root);
+    core::BenchmarkFile file(project);
+    file.save({1, 0, 0}, {false, {{"Shop", {{"Lists products"}, {"Takes payment"}}}, {"Sign in", {{"Works"}}}}});
+    const core::BenchmarkTable table = file.table({1, 0, 0});
+    const core::PlanStore store(project);
+
+    // Looking does not create anything.
+    CHECK(store.plans().empty() && store.plans({1, 0, 0}).empty() && !store.load({1, 0, 0}, "x"));
+    CHECK(!fs::exists(root / ".ai-dashboard" / "plans"));
+
+    // Several plans per version, each with the benchmarks it was written for.
+    core::Plan all{{1, 0, 0}, "", "Shop & sign-in", true, {}, {}, 0, "# Plan\n" + std::string(kArabic), ""};
+    core::acceptChanges(all, table);
+    CHECK(all.benchmarks.size() == 2 && all.benchmarks.at(0).id == table.benchmarks.at(0).id);
+    CHECK((all.benchmarks.at(0).metrics == std::vector<std::string>{"Lists products", "Takes payment"}));
+    store.save(all);
+    CHECK(all.id == "shop-sign-in" && all.created > 0);
+    CHECK(fs::exists(root / ".ai-dashboard" / "plans" / "V-1.0.0" / "shop-sign-in.md"));
+    CHECK(core::readTextFile(store.textFile(all)) == all.text); // agents read it as it is
+    core::Plan some{{1, 0, 0}, "", kArabic, false, {core::snapshot(table.benchmarks.at(1))}, {}, 0, "# Sign in", ""};
+    some.tests = {{"tests/sign_in_test.py", "python -m pytest tests/sign_in_test.py",
+                   {{table.benchmarks.at(1).id, "Works"}}}};
+    store.save(some);
+    CHECK(some.id == "plan");
+    core::Plan same = some;
+    same.id.clear();
+    store.save(same);
+    CHECK(same.id == "plan-2");
+    core::Plan older{{0, 9, 0}, "", "Old", true, {}, {}, 0, "# Old", ""};
+    store.save(older);
+
+    const auto plans = store.plans();
+    CHECK(plans.size() == 4);
+    CHECK(plans.at(0) == all && plans.at(1) == some && plans.at(2) == same && plans.at(3) == older);
+    CHECK(store.plans({0, 9, 0}).size() == 1);
+    CHECK(store.load({1, 0, 0}, "plan") == some);
+
+    // Changes to the benchmarks are found by id, without an agent.
+    CHECK(core::checkPlan(all, table).upToDate());
+    CHECK(core::checkPlan(all, table).summary() == "Up to date");
+    auto changed = table;
+    changed.benchmarks.at(0).metrics.at(1).text = "Takes card payment";
+    changed.benchmarks.at(0).done = false; // checks are not edits
+    changed.benchmarks.at(1).metrics.at(0).met = true;
+    std::swap(changed.benchmarks.at(0), changed.benchmarks.at(1)); // nor is moving
+    CHECK(core::checkPlan(some, changed).upToDate());
+    auto check = core::checkPlan(all, changed);
+    CHECK(!check.upToDate() && check.summary() == "1 benchmark edited");
+    CHECK(check.links.at(0).state == core::LinkState::Edited);
+    CHECK(check.links.at(0).current->metrics.at(1).text == "Takes card payment");
+    CHECK(check.links.at(1).state == core::LinkState::Same);
+    changed.benchmarks.erase(changed.benchmarks.begin()); // Sign in
+    changed.benchmarks.push_back({"New one", {}});
+    changed.benchmarks.back().id = "b-new";
+    check = core::checkPlan(all, changed);
+    CHECK(check.summary() == "1 benchmark edited, 1 missing, 1 added since");
+    CHECK(check.links.at(1).state == core::LinkState::Missing && !check.links.at(1).current);
+    CHECK(check.added.size() == 1 && check.added.at(0).title == "New one");
+    // A plan for some benchmarks does not count new ones.
+    check = core::checkPlan(some, changed);
+    CHECK(check.summary() == "1 benchmark missing" && check.added.empty());
+
+    // Accepting the changes makes the plan current again.
+    core::acceptChanges(all, changed);
+    CHECK(core::checkPlan(all, changed).upToDate() && all.benchmarks.size() == 2);
+    core::acceptChanges(some, changed);
+    CHECK(some.benchmarks.empty());
+    store.save(all);
+    CHECK(store.load({1, 0, 0}, all.id) == all);
+
+    // Deleting removes both files.
+    store.remove(same);
+    CHECK(!fs::exists(store.textFile(same)) && !fs::exists(store.detailsFile(same)));
+    CHECK(store.plans({1, 0, 0}).size() == 2);
+
+    // A plan written by hand is for every benchmark; damaged details are reported.
+    const fs::path folder = root / ".ai-dashboard" / "plans" / "V-1.0.0";
+    writeBytes(folder / "by-hand.md", "# Mine\r\n\r\nSteps.");
+    const auto byHand = store.load({1, 0, 0}, "by-hand");
+    CHECK(byHand && byHand->title == "Mine" && byHand->allBenchmarks && byHand->error.empty());
+    CHECK(core::checkPlan(*byHand, table).summary() == "2 benchmarks added since");
+    writeBytes(folder / "by-hand.json", "{");
+    CHECK(!store.load({1, 0, 0}, "by-hand")->error.empty());
+    writeBytes(folder / "by-hand.json", R"({"benchmarks": [{"title": "no id"}]})");
+    CHECK(!store.load({1, 0, 0}, "by-hand")->error.empty());
+
+    // Plans saved by version 1.0.4 and earlier, one per version, are moved into
+    // the version's folder, for the benchmarks the version has then.
+    writeBytes(root / ".ai-dashboard" / "plans" / "V-1.0.0.md", "# The old plan\n");
+    writeBytes(root / ".ai-dashboard" / "plans" / "notes.md", "not a plan");
+    store.migrate(file);
+    CHECK(!fs::exists(root / ".ai-dashboard" / "plans" / "V-1.0.0.md"));
+    CHECK(fs::exists(root / ".ai-dashboard" / "plans" / "notes.md"));
+    const auto migrated = store.load({1, 0, 0}, "the-old-plan");
+    CHECK(migrated && migrated->text == "# The old plan\n" && migrated->allBenchmarks);
+    CHECK(migrated->created > 0 && core::checkPlan(*migrated, table).upToDate());
+}
+
 } // namespace
 
 void testSettings(const fs::path &dir)
@@ -373,6 +476,7 @@ int main()
     testSession(dir);
     testChecks();
     testBenchmarkFile(dir);
+    testPlans(dir);
     testSettings(dir);
     testAgentLog();
     retried([&] { fs::remove_all(dir); });
