@@ -207,7 +207,7 @@ public:
     Session(wxWindow *parent, AgentBar &agentBar, const GenerateRequest &request, bool allowReading)
         : m_parent(parent), m_agentBar(agentBar), m_request(request),
           m_name(wxString::FromUTF8(agentBar.GetAgent().name())),
-          m_generator(agentBar.GetAgent(), request.folder, allowReading)
+          m_generator(agentBar.GetAgent(), request.folder, allowReading, agentBar.GetModel())
     {
     }
 
@@ -269,10 +269,13 @@ private:
                 core::Proposal proposal;
                 if (!RunWithProgress(m_parent, "Generate benchmarks",
                                      m_name + " is working on the benchmarks. This can take a minute or two.",
-                                     [&](std::stop_token stop) { proposal = step(stop); }))
+                                     [&](std::stop_token stop) { proposal = step(stop); })) {
+                    m_agentBar.Report(core::LogKind::Info, "Cancelled.");
                     return std::nullopt;
+                }
                 return proposal;
             } catch (const std::runtime_error &error) {
+                m_agentBar.Report(core::LogKind::Error, error.what());
                 wxMessageDialog dialog(m_parent, wxString::FromUTF8(error.what()), "Generate benchmarks",
                                        wxYES_NO | wxICON_ERROR);
                 dialog.SetYesNoLabels("Try Again", "Cancel");

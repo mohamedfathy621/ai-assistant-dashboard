@@ -33,6 +33,7 @@ add_library(dashboard_ui STATIC
     src/ui/FolderTree.cpp
     src/ui/GenerateBenchmarks.cpp
     src/ui/InstructionsEditor.cpp
+    src/ui/LogPanel.cpp
     src/ui/MainFrame.cpp
     src/ui/ProjectPage.cpp
     src/ui/WorkDialog.cpp)

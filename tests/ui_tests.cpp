@@ -2,27 +2,33 @@
 #include "core/Agent.h"
 #include "core/Process.h"
 #include "core/Session.h"
+#include "core/Settings.h"
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
 #include "ui/BenchmarkPanel.h"
 #include "ui/InstructionsEditor.h"
+#include "ui/LogPanel.h"
 #include "ui/MainFrame.h"
 #include "ui/ProjectPage.h"
 #include "ui/WorkDialog.h"
 
 #include <wx/app.h>
+#include <wx/button.h>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
 #include <wx/dialog.h>
 #include <wx/init.h>
 #include <wx/modalhook.h>
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
+#include <wx/textdlg.h>
 
 #include <windows.h>
 
 #include <deque>
 #include <functional>
+#include <thread>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -72,6 +78,7 @@ public:
     core::AgentState state = core::AgentState::NotInstalled;
     std::deque<std::string> replies; // JSON, or "!message" for an error
     std::vector<core::AgentRequest> requests;
+    std::vector<core::AgentModel> modelList = {{"m1", "Model One"}, {"m2", "Model Two"}};
     bool failInstall = false;
 
     std::string id() const override { return m_name + "-id"; }
@@ -88,10 +95,13 @@ public:
     }
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
     void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
-    std::vector<core::AgentModel> models(std::stop_token) override { return {{"m1", "Model One"}}; }
+    std::vector<core::AgentModel> models(std::stop_token) override { return modelList; }
     core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
     {
         requests.push_back(request);
+        report(core::LogKind::Info, m_name + " started");
+        report(core::LogKind::Tool, "Read: notes.txt");
+        report(core::LogKind::Raw, R"({"raw":1})");
         if (replies.empty())
             throw core::AgentError("no reply prepared");
         const std::string reply = replies.front();
@@ -105,14 +115,19 @@ private:
     std::string m_name;
 };
 
+core::AgentLog g_log;
 TestAgent g_agent("Test Agent");
 TestAgent g_other("Other Agent");
 
+fs::path settingsFor(const fs::path &session)
+{
+    fs::path file = session;
+    return file.replace_extension(".settings.json");
+}
+
 MainFrame *newFrame(const fs::path &session)
 {
-    fs::path agentFile = session;
-    agentFile.replace_extension(".agent.txt");
-    return new MainFrame(session, {&g_agent, &g_other}, agentFile);
+    return new MainFrame(session, {&g_agent, &g_other}, settingsFor(session), g_log);
 }
 
 void testTabsAndSession(const fs::path &dir)
@@ -473,7 +488,7 @@ void testChoosingAgents(const fs::path &dir)
     g_other.state = core::AgentState::Ready;
     bar->SelectAgent(1);
     CHECK(bar->GetAgent().name() == "Other Agent");
-    CHECK(core::readTextFile(session.parent_path() / "agents-session.agent.txt") == "Other Agent-id\n");
+    CHECK(core::SettingsFile(settingsFor(session)).get().agent == "Other Agent-id");
     const std::size_t before = g_agent.requests.size();
     g_other.replies = {one};
     frame->GetCurrentPage()->GetEditor()->GetTextCtrl()->SetValue("Build it");
@@ -516,6 +531,134 @@ void testChoosingAgents(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+// Handles events, such as those sent from worker threads, until the condition
+// holds. Returns false if it does not within a few seconds.
+bool waitFor(const std::function<bool()> &condition)
+{
+    for (int i = 0; i < 500; ++i) {
+        wxTheApp->ProcessPendingEvents();
+        if (condition())
+            return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+void choose(wxChoice *choice, int item)
+{
+    choice->SetSelection(item);
+    wxCommandEvent event(wxEVT_CHOICE, choice->GetId());
+    event.SetEventObject(choice);
+    event.SetInt(item);
+    choice->ProcessWindowEvent(event);
+}
+
+void click(wxButton *button)
+{
+    wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+    event.SetEventObject(button);
+    button->ProcessWindowEvent(event);
+}
+
+void testModelsAndLog(const fs::path &dir)
+{
+    const fs::path root = dir / "models";
+    fs::create_directories(root);
+    const fs::path session = dir / "models-session.txt";
+    const std::string one = R"({"questions":[],"benchmarks":[{"title":"T","metric":"m"}]})";
+    const auto settings = [&] { return core::SettingsFile(settingsFor(session)).get(); };
+
+    DialogAnswers dialogs;
+    g_agent.state = core::AgentState::Ready;
+    g_other.state = core::AgentState::Ready;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({root});
+    auto *bar = frame->GetAgentBar();
+    auto *models = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("model-choice", bar));
+    CHECK(bar->GetChoice() == 0);
+    CHECK(models->GetCount() == 2 && models->GetStringSelection() == "Default");
+
+    // The agent's models are listed once it is ready.
+    CHECK(bar->EnsureReady());
+    CHECK(waitFor([&] { return models->GetCount() == 4; }));
+    CHECK(models->GetString(1) == "Model One" && models->GetString(2) == "Model Two");
+    CHECK(models->GetString(3) == wxString::FromUTF8("Other\xE2\x80\xA6"));
+    choose(models, 2);
+    CHECK(bar->GetModel() == "m2");
+
+    // Any other model id can be typed.
+    dialogs.Expect([](wxDialog *dialog) {
+        dynamic_cast<wxTextEntryDialog *>(dialog)->SetValue(" custom-model ");
+        return wxID_OK;
+    });
+    choose(models, 3);
+    CHECK(bar->GetModel() == "custom-model");
+    CHECK(models->GetStringSelection() == "custom-model");
+    dialogs.Expect(wxID_CANCEL); // typing nothing keeps the choice
+    choose(models, 4);
+    CHECK(bar->GetModel() == "custom-model");
+
+    // The chosen model is used.
+    g_agent.replies = {one};
+    frame->GetCurrentPage()->GetEditor()->GetTextCtrl()->SetValue("Build it");
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(wxID_OK); // add the suggestions
+    frame->GetCurrentPage()->Generate();
+    CHECK(g_agent.requests.back().model == "custom-model");
+
+    // Each agent keeps its own model, also after a restart.
+    bar->SelectAgent(1);
+    CHECK(bar->GetModel().empty() && models->GetStringSelection() == "Default");
+    bar->SelectModel("m1");
+    bar->SelectAgent(0);
+    CHECK(bar->GetModel() == "custom-model");
+    CHECK(settings().models.at("Test Agent-id") == "custom-model");
+    CHECK(settings().models.at("Other Agent-id") == "m1");
+    choose(models, 0);
+    CHECK(bar->GetModel().empty() && !settings().models.contains("Test Agent-id"));
+
+    // The log is hidden at first, on the left when shown, and only for reading.
+    CHECK(!frame->IsLogShown());
+    frame->ShowLog(true);
+    CHECK(frame->IsLogShown() && settings().logOpen);
+    auto *panel = frame->GetLogPanel();
+    auto *text = panel->GetTextCtrl();
+    CHECK(panel->GetPosition().x < frame->GetCurrentPage()->GetScreenPosition().x - frame->GetScreenPosition().x);
+    CHECK(!text->IsEditable());
+    CHECK(waitFor([&] { return text->GetValue().Contains("Read: notes.txt"); }));
+    CHECK(text->GetValue().Contains("Test Agent started"));
+    CHECK(!text->GetValue().Contains(R"({"raw":1})"));
+
+    // The raw output instead of the readable lines, keeping where runs start.
+    panel->ShowRaw(true);
+    CHECK(text->GetValue().Contains(R"({"raw":1})") && !text->GetValue().Contains("Read: notes.txt"));
+    CHECK(text->GetValue().Contains("Test Agent started"));
+    panel->ShowRaw(false);
+
+    // Lines written by agents at work appear as they come.
+    std::thread([] { g_log.write(core::LogKind::Error, "late problem"); }).join();
+    CHECK(waitFor([&] { return text->GetValue().Contains("Error: late problem"); }));
+    auto *clear = dynamic_cast<wxButton *>(wxWindow::FindWindowByName("clear-log", panel));
+    click(clear);
+    CHECK(waitFor([&] { return text->GetValue().empty(); }));
+
+    // The panel's own button hides it, and that is remembered.
+    auto *hide = dynamic_cast<wxButton *>(wxWindow::FindWindowByName("hide-log", panel));
+    click(hide);
+    CHECK(!frame->IsLogShown() && !settings().logOpen);
+    frame->ShowLog(true);
+
+    dialogs.Expect(wxID_NO); // the instructions were never saved
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    frame = newFrame(session);
+    CHECK(frame->IsLogShown());
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -535,6 +678,8 @@ int main(int argc, char **argv)
     wxTheApp->SetAppearance(wxApp::Appearance::Dark);
     wxTheApp->SetExitOnFrameDelete(false);
 
+    g_agent.setLog(&g_log);
+    g_other.setLog(&g_log);
     const fs::path dir = fs::temp_directory_path() / ("dashboard-ui-" + std::to_string(GetCurrentProcessId()));
     fs::create_directories(dir);
     testTabsAndSession(dir);
@@ -542,6 +687,7 @@ int main(int argc, char **argv)
     testBenchmarks(dir);
     testGenerating(dir);
     testChoosingAgents(dir);
+    testModelsAndLog(dir);
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

@@ -3,10 +3,13 @@
 #include "core/Session.h"
 #include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
+#include "ui/LogPanel.h"
 #include "ui/ProjectPage.h"
 
 #include <wx/aui/tabart.h>
 #include <wx/dirdlg.h>
+#include <wx/splitter.h>
+#include <wx/tglbtn.h>
 #include <wx/wupdlock.h>
 #include <wx/wx.h>
 
@@ -16,11 +19,13 @@
 namespace fs = std::filesystem;
 
 namespace {
-enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE };
+enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE, ID_SHOW_LOG };
 }
 
-MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs::path agentFile)
-    : wxFrame(nullptr, wxID_ANY, "AI Assistant Dashboard"), m_sessionFile(std::move(sessionFile))
+MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs::path settingsFile,
+                     core::AgentLog &log)
+    : wxFrame(nullptr, wxID_ANY, "AI Assistant Dashboard"), m_sessionFile(std::move(sessionFile)),
+      m_settings(std::move(settingsFile))
 {
     CreateMenus();
     CreateStatusBar();
@@ -29,13 +34,25 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
 
     auto *toolbar = new wxPanel(content);
     auto *openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
+    m_logButton = new wxToggleButton(toolbar, wxID_ANY, "Agent Log", wxDefaultPosition, wxDefaultSize, 0,
+                                     wxDefaultValidator, "log-toggle");
+    m_logButton->SetToolTip("Show or hide what the agents do while they work (Ctrl+Shift+L)");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
     toolbarSizer->Add(openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
-    m_agentBar = new AgentBar(toolbar, std::move(agents), std::move(agentFile));
+    toolbarSizer->Add(m_logButton, wxSizerFlags().CenterVertical());
+    m_agentBar = new AgentBar(toolbar, std::move(agents), m_settings);
     toolbarSizer->Add(m_agentBar, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
     toolbar->SetSizer(toolbarSizer);
 
-    m_welcome = new wxPanel(content);
+    // The log on the left, the projects on the right.
+    m_split = new wxSplitterWindow(content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                   wxSP_LIVE_UPDATE | wxSP_NOBORDER | wxSP_3DSASH);
+    m_split->SetMinimumPaneSize(FromDIP(160));
+    m_split->SetSashGravity(0); // the log keeps its width when the window grows
+    m_logPanel = new LogPanel(m_split, log, [this] { ShowLog(false); });
+    m_main = new wxPanel(m_split);
+
+    m_welcome = new wxPanel(m_main);
     auto *title = new wxStaticText(m_welcome, wxID_ANY, "No folders open");
     title->SetFont(title->GetFont().Scaled(1.6f).Bold());
     auto *hint = new wxStaticText(m_welcome, wxID_ANY,
@@ -47,19 +64,24 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     welcomeSizer->AddStretchSpacer();
     m_welcome->SetSizer(welcomeSizer);
 
-    m_tabs = new wxAuiNotebook(content, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+    m_tabs = new wxAuiNotebook(m_main, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
                                    wxAUI_NB_WINDOWLIST_BUTTON | wxAUI_NB_CLOSE_ON_ALL_TABS |
                                    wxAUI_NB_MIDDLE_CLICK_CLOSE | wxBORDER_NONE);
     m_tabs->SetArtProvider(new wxAuiFlatTabArt);
 
+    auto *mainSizer = new wxBoxSizer(wxVERTICAL);
+    mainSizer->Add(m_welcome, wxSizerFlags(1).Expand());
+    mainSizer->Add(m_tabs, wxSizerFlags(1).Expand());
+    m_main->SetSizer(mainSizer);
+
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(toolbar, wxSizerFlags().Expand());
-    sizer->Add(m_welcome, wxSizerFlags(1).Expand());
-    sizer->Add(m_tabs, wxSizerFlags(1).Expand());
+    sizer->Add(m_split, wxSizerFlags(1).Expand());
     content->SetSizer(sizer);
 
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    m_logButton->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent &event) {
         if (!GetPage(event.GetSelection())->GetEditor()->ConfirmLeave())
             event.Veto();
@@ -87,7 +109,27 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     SetMinClientSize(FromDIP(wxSize(860, 480)));
     SetClientSize(FromDIP(wxSize(1100, 700)));
     Centre();
+    m_split->Initialize(m_main);
+    m_logPanel->Hide();
+    ShowLog(m_settings.get().logOpen);
     UpdateView();
+}
+
+bool MainFrame::IsLogShown() const
+{
+    return m_split->IsSplit();
+}
+
+void MainFrame::ShowLog(bool show)
+{
+    if (show && !m_split->IsSplit())
+        m_split->SplitVertically(m_logPanel, m_main, FromDIP(380));
+    else if (!show && m_split->IsSplit())
+        m_split->Unsplit(m_logPanel);
+    m_logButton->SetValue(show);
+    GetMenuBar()->Check(ID_SHOW_LOG, show);
+    if (m_settings.get().logOpen != show)
+        m_settings.change([show](core::Settings &settings) { settings.logOpen = show; });
 }
 
 void MainFrame::CreateMenus()
@@ -102,10 +144,15 @@ void MainFrame::CreateMenus()
     file->AppendSeparator();
     file->Append(wxID_EXIT, "E&xit");
 
+    auto *view = new wxMenu;
+    view->AppendCheckItem(ID_SHOW_LOG, "Agent &Log\tCtrl+Shift+L", "Show what the agents do while they work");
+
     auto *bar = new wxMenuBar;
     bar->Append(file, "&File");
+    bar->Append(view, "&View");
     SetMenuBar(bar);
 
+    Bind(wxEVT_MENU, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); }, ID_SHOW_LOG);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->ChooseFile(); }, ID_LOAD_FILE);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->Save(); }, wxID_SAVE);

@@ -1,28 +1,26 @@
 #include "ui/AgentBar.h"
 
 #include "core/Process.h"
-#include "core/TextFile.h"
+#include "core/Settings.h"
 #include "ui/WorkDialog.h"
 
 #include <wx/choice.h>
+#include <wx/textdlg.h>
 #include <wx/wx.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 using core::AgentState;
 
-AgentBar::AgentBar(wxWindow *parent, std::vector<core::Agent *> agents, std::filesystem::path choiceFile)
-    : wxPanel(parent), m_agents(std::move(agents)), m_choiceFile(std::move(choiceFile))
+AgentBar::AgentBar(wxWindow *parent, std::vector<core::Agent *> agents, core::SettingsFile &settings)
+    : wxPanel(parent), m_agents(std::move(agents)), m_settings(settings), m_models(m_agents.size()),
+      m_modelsFetched(m_agents.size(), false)
 {
     // The agent chosen last time; the first one if none was, or it is gone.
-    try {
-        std::string saved = core::readTextFile(m_choiceFile);
-        saved.erase(saved.find_last_not_of(" \n") + 1);
-        for (std::size_t i = 0; i < m_agents.size(); ++i) {
-            if (saved == m_agents[i]->id())
-                m_current = i;
-        }
-    } catch (const std::runtime_error &) {
+    for (std::size_t i = 0; i < m_agents.size(); ++i) {
+        if (m_settings.get().agent == m_agents[i]->id())
+            m_current = i;
     }
 
     auto *title = new wxStaticText(this, wxID_ANY, "Agent:");
@@ -32,6 +30,10 @@ AgentBar::AgentBar(wxWindow *parent, std::vector<core::Agent *> agents, std::fil
         m_choice->Append(wxString::FromUTF8(agent->name()));
     m_choice->SetSelection(static_cast<int>(m_current));
     m_choice->SetToolTip("The agent to use. Only one is used at a time.");
+    auto *modelTitle = new wxStaticText(this, wxID_ANY, "Model:");
+    m_modelChoice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, nullptr, 0, wxDefaultValidator,
+                                 "model-choice");
+    m_modelChoice->SetToolTip("The model the agent uses. Each agent keeps its own choice.");
     m_label = new wxStaticText(this, wxID_ANY, "");
     m_button = new wxButton(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator,
                             "agent-action");
@@ -41,11 +43,15 @@ AgentBar::AgentBar(wxWindow *parent, std::vector<core::Agent *> agents, std::fil
     sizer->AddStretchSpacer();
     sizer->Add(title, wxSizerFlags().CenterVertical());
     sizer->Add(m_choice, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(6)));
-    sizer->Add(m_label, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(10)));
+    sizer->Add(modelTitle, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(12)));
+    sizer->Add(m_modelChoice, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(6)));
+    sizer->Add(m_label, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(12)));
     sizer->Add(m_button, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(8)));
     SetSizer(sizer);
+    UpdateModelList();
 
     m_choice->Bind(wxEVT_CHOICE, [this](wxCommandEvent &event) { SelectAgent(event.GetSelection()); });
+    m_modelChoice->Bind(wxEVT_CHOICE, [this](wxCommandEvent &event) { OnModelChosen(event.GetSelection()); });
     m_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
         if (m_status.state == AgentState::Ready)
             SignOut();
@@ -54,14 +60,29 @@ AgentBar::AgentBar(wxWindow *parent, std::vector<core::Agent *> agents, std::fil
     });
 }
 
+std::string AgentBar::GetModel() const
+{
+    const auto &models = m_settings.get().models;
+    const auto found = models.find(GetAgent().id());
+    return found == models.end() ? std::string() : found->second;
+}
+
+void AgentBar::Report(core::LogKind kind, const std::string &text) const
+{
+    if (core::AgentLog *log = GetAgent().log())
+        log->write(kind, text);
+}
+
 void AgentBar::SelectAgent(std::size_t index)
 {
     if (index >= m_agents.size() || index == m_current)
         return;
     // End a check of the previous agent; its result no longer matters.
     m_thread = {};
+    m_modelThread = {};
     ++m_generation;
     m_checking = false;
+    m_fetching = false;
 
     m_current = index;
     m_choice->SetSelection(static_cast<int>(index));
@@ -69,13 +90,103 @@ void AgentBar::SelectAgent(std::size_t index)
     m_checked = {};
     m_label->SetLabel("");
     m_button->Hide();
+    m_settings.change([&](core::Settings &settings) { settings.agent = GetAgent().id(); });
+    UpdateModelList();
     Layout();
-    try {
-        core::writeTextFile(m_choiceFile, GetAgent().id() + "\n");
-    } catch (const std::runtime_error &) {
-        // Only the choice for next time is lost.
-    }
     CheckAgent();
+}
+
+void AgentBar::SelectModel(const std::string &model)
+{
+    const std::string agent = GetAgent().id();
+    m_settings.change([&](core::Settings &settings) {
+        if (model.empty())
+            settings.models.erase(agent);
+        else
+            settings.models[agent] = model;
+    });
+    UpdateModelList();
+}
+
+void AgentBar::UpdateModelList()
+{
+    // Default, the agent's models, a model the user typed, then Other...
+    std::vector<core::AgentModel> models = m_models[m_current];
+    const std::string chosen = GetModel();
+    const bool known = std::any_of(models.begin(), models.end(), [&](const auto &model) { return model.id == chosen; });
+    if (!chosen.empty() && !known)
+        models.push_back({chosen, chosen});
+
+    m_modelChoice->Clear();
+    m_modelChoice->Append("Default");
+    m_listedModels.clear();
+    int selection = 0;
+    for (const core::AgentModel &model : models) {
+        m_modelChoice->Append(wxString::FromUTF8(model.name));
+        m_listedModels.push_back(model.id);
+        if (model.id == chosen)
+            selection = static_cast<int>(m_modelChoice->GetCount()) - 1;
+    }
+    m_modelChoice->Append(wxString::FromUTF8("Other\xE2\x80\xA6"));
+    m_modelChoice->SetSelection(selection);
+    m_modelChoice->SetToolTip(chosen.empty() ? wxString("The agent's own default model.")
+                                             : "Model id: " + wxString::FromUTF8(chosen));
+    Layout();
+    if (GetParent())
+        GetParent()->Layout();
+}
+
+void AgentBar::OnModelChosen(int item)
+{
+    if (item <= 0) {
+        SelectModel("");
+        return;
+    }
+    if (static_cast<std::size_t>(item) <= m_listedModels.size()) {
+        SelectModel(m_listedModels[item - 1]);
+        return;
+    }
+    // Other...: any model id the agent accepts.
+    wxTextEntryDialog dialog(this,
+                             "Type the id of the model " + wxString::FromUTF8(GetAgent().name()) +
+                                 " should use, as its own documentation names it.",
+                             "Other model", wxString::FromUTF8(GetModel()));
+    wxString typed;
+    if (dialog.ShowModal() == wxID_OK)
+        typed = dialog.GetValue().Trim().Trim(false);
+    if (!typed.empty())
+        SelectModel(typed.utf8_string());
+    else
+        UpdateModelList(); // back to the current choice
+}
+
+void AgentBar::FetchModels()
+{
+    if (m_fetching || m_modelsFetched[m_current])
+        return;
+    m_fetching = true;
+    const unsigned generation = m_generation;
+    const std::size_t index = m_current;
+    core::Agent &agent = GetAgent();
+    m_modelThread = std::jthread([this, &agent, generation, index](std::stop_token stop) {
+        std::vector<core::AgentModel> models;
+        try {
+            models = agent.models(stop);
+        } catch (const core::Cancelled &) {
+            return;
+        } catch (const std::exception &error) {
+            if (core::AgentLog *log = agent.log())
+                log->write(core::LogKind::Error, error.what());
+        }
+        CallAfter([this, models, generation, index] {
+            if (generation != m_generation)
+                return;
+            m_fetching = false;
+            m_modelsFetched[index] = true;
+            m_models[index] = models;
+            UpdateModelList();
+        });
+    });
 }
 
 void AgentBar::CheckAgent()
@@ -179,7 +290,10 @@ bool AgentBar::SignOut()
     try {
         done = RunWithProgress(this, "Sign out of " + name, "Signing out of " + name + "...",
                                [&](std::stop_token stop) { GetAgent().signOut(stop); });
+        if (!done)
+            Report(core::LogKind::Info, "Cancelled.");
     } catch (const std::runtime_error &error) {
+        Report(core::LogKind::Error, error.what());
         wxMessageDialog(this, wxString::FromUTF8(error.what()), "Sign out of " + name, wxOK | wxICON_ERROR).ShowModal();
     }
     // Whatever happened, show the state it is in now.
@@ -203,8 +317,13 @@ bool AgentBar::RunStep(const wxString &title, const wxString &question, const wx
             return false;
         try {
             core::Agent &agent = GetAgent();
-            return RunWithProgress(this, title, progress, [&](std::stop_token stop) { (agent.*step)(stop); });
+            const bool done =
+                RunWithProgress(this, title, progress, [&](std::stop_token stop) { (agent.*step)(stop); });
+            if (!done)
+                Report(core::LogKind::Info, "Cancelled.");
+            return done;
         } catch (const std::runtime_error &error) {
+            Report(core::LogKind::Error, error.what());
             text = wxString::FromUTF8(error.what());
             button = "Try Again";
         }
@@ -244,4 +363,6 @@ void AgentBar::SetStatus(const core::AgentStatus &status)
     m_button->Show(!action.empty());
     Layout();
     GetParent()->Layout();
+    if (status.state == AgentState::Ready)
+        FetchModels(); // an agent may list its models only after signing in
 }
