@@ -63,6 +63,13 @@ V-1.0.3
 
 3- the plan generated can be saved in the project folder as a markdown file
 
+V-1.0.4
+1- success metric addition should be in the shape of a table where you press add to add another one not a dialouge box where each line represents a metric
+
+2- there should be an option for the user to stop the agent current task
+
+3- there should be a display of the current plan usage shown in the agent log that is always displayed when agent log is shown and is two bars right above the agent log screen
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
