@@ -198,9 +198,13 @@ private:
 };
 
 BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged,
-                               std::function<void()> onGenerate)
-    : wxPanel(parent), m_file(file), m_onChanged(std::move(onChanged))
+                               Actions actions)
+    : wxPanel(parent), m_file(file), m_onChanged(std::move(onChanged)), m_actions(std::move(actions))
 {
+    m_generatePlan = new wxButton(this, wxID_ANY, "Generate Plan...");
+    m_openPlan = new wxButton(this, wxID_ANY, "Open Plan");
+    m_generatePlan->SetName("generate-plan");
+    m_openPlan->SetName("open-plan");
     m_generate = new wxButton(this, wxID_ANY, "Generate...");
     m_add = new wxButton(this, wxID_ANY, "Add...");
     m_edit = new wxButton(this, wxID_ANY, "Edit...");
@@ -233,7 +237,11 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(row, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
     sizer->Add(m_list, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT, FromDIP(8)));
-    sizer->Add(m_message, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
+    auto *bottom = new wxBoxSizer(wxHORIZONTAL);
+    bottom->Add(m_message, wxSizerFlags(1).CenterVertical());
+    bottom->Add(m_generatePlan, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(12)));
+    bottom->Add(m_openPlan, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(6)));
+    sizer->Add(bottom, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
     SetSizer(sizer);
 
     const auto onSelected = [this](wxButton *button, auto action) {
@@ -242,7 +250,9 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
                 action(*selected);
         });
     };
-    m_generate->Bind(wxEVT_BUTTON, [generate = std::move(onGenerate)](wxCommandEvent &) { generate(); });
+    m_generate->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_actions.generate(); });
+    m_generatePlan->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_actions.generatePlan(); });
+    m_openPlan->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_actions.openPlan(); });
     m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskAdd(); });
     onSelected(m_edit, [this](std::size_t selected) { AskEdit(selected); });
     onSelected(m_delete, [this](std::size_t selected) { AskDelete(selected); });
@@ -488,6 +498,9 @@ void BenchmarkPanel::UpdateButtons()
     const bool editable = IsEditable();
     const auto row = GetSelectedRow();
     m_generate->Enable(editable);
+    // A plan needs benchmarks to plan for, and a done version needs no plan.
+    m_generatePlan->Enable(editable && !m_table.benchmarks.empty());
+    m_openPlan->Enable(m_actions.hasPlan());
     m_add->Enable(editable);
     m_edit->Enable(editable && row);
     m_delete->Enable(editable && row);

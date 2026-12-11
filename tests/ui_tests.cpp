@@ -6,6 +6,7 @@
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
 #include "ui/BenchmarkPanel.h"
+#include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
 #include "ui/MainFrame.h"
@@ -761,6 +762,165 @@ void testModelsAndLog(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+// The agent's answer with a plan, as JSON.
+std::string planReply(const std::string &plan)
+{
+    std::string text;
+    for (const char c : plan) {
+        if (c == '\n')
+            text += "\\n";
+        else if (c == '"' || c == '\\')
+            text += std::string("\\") + c;
+        else
+            text += c;
+    }
+    return R"({"questions":[],"plan":")" + text + "\"}";
+}
+
+bool loggedSavedPlan()
+{
+    for (const core::LogEntry &entry : g_log.entries()) {
+        if (entry.kind == core::LogKind::Info && entry.text.starts_with("Saved the plan to "))
+            return true;
+    }
+    return false;
+}
+
+void testPlans(const fs::path &dir)
+{
+    using core::Check;
+    const fs::path root = dir / "plans";
+    fs::create_directories(root);
+    const std::string questions = R"({"questions":["Which database?"],"plan":""})";
+
+    DialogAnswers dialogs;
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    auto *frame = newFrame(dir / "plans-session.txt");
+    frame->Show();
+    frame->OpenFolders({root});
+    frame->GetAgentBar()->SelectAgent(0);
+    auto *page = frame->GetPage(0);
+    auto *panel = page->GetBenchmarks();
+    const core::Project &project = page->GetProject();
+    auto *generate = find<wxButton>(panel, "generate-plan");
+    auto *open = find<wxButton>(panel, "open-plan");
+    const auto planDialog = [](const std::function<int(wxTextCtrl *plan, wxTextCtrl *feedback)> &action) {
+        return [action](wxDialog *dialog) {
+            CHECK(dialog->GetName() == kPlanDialogName);
+            return action(find<wxTextCtrl>(dialog, "plan-text"), find<wxTextCtrl>(dialog, "feedback"));
+        };
+    };
+
+    // A plan needs benchmarks, and there is no saved plan to open yet.
+    CHECK(!generate->IsEnabled() && !open->IsEnabled());
+    page->GetEditor()->GetTextCtrl()->SetValue("Build a shop");
+    panel->Add({"Shop", {{"Lists products", true}, {"Takes payment"}}});
+    CHECK(generate->IsEnabled() && !open->IsEnabled());
+
+    // Questions first, then the plan, which can be edited before it is saved.
+    g_agent.replies = {questions, planReply("# Plan\n\n1. Build it.")};
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxCheckBox>(dialog, "allow-reading") != nullptr);
+        return wxID_OK;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        find<wxTextCtrl>(dialog, "answer")->SetValue("SQLite");
+        return wxID_OK;
+    });
+    dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *) {
+        CHECK(plan->GetValue() == "# Plan\n\n1. Build it.\n");
+        plan->SetValue("# Plan\n\n1. Build it well.\n");
+        return wxID_OK;
+    }));
+    CHECK(page->GeneratePlan());
+    CHECK(project.loadPlan({0, 0, 1}) == "# Plan\n\n1. Build it well.\n");
+    CHECK(open->IsEnabled());
+    CHECK(g_agent.requests.size() == 2);
+    const std::string &prompt = g_agent.requests.front().prompt;
+    CHECK(prompt.find("plan of action") != std::string::npos && prompt.find("Build a shop") != std::string::npos);
+    CHECK(prompt.find("Takes payment") != std::string::npos);
+    CHECK(prompt.find("You cannot see the project's files") != std::string::npos);
+    CHECK(g_agent.requests.back().prompt.find("Answer: SQLite") != std::string::npos);
+    CHECK(loggedSavedPlan());
+
+    // Asking for changes continues the conversation with the plan as edited.
+    // Replacing the saved plan asks first.
+    g_agent.replies = {planReply("# Second plan"), planReply("# Changed plan")};
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *feedback) {
+        plan->SetValue("# Second plan, edited");
+        feedback->SetValue("Add tests");
+        return wxID_REDO;
+    }));
+    dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *feedback) {
+        CHECK(plan->GetValue() == "# Changed plan\n" && feedback->GetValue().empty());
+        return wxID_OK;
+    }));
+    dialogs.Expect(wxID_NO); // do not replace
+    dialogs.Expect(planDialog([](wxTextCtrl *, wxTextCtrl *) { return wxID_OK; }));
+    dialogs.Expect(wxID_YES); // replace
+    CHECK(page->GeneratePlan());
+    CHECK(project.loadPlan({0, 0, 1}) == "# Changed plan\n");
+    const std::string &revise = g_agent.requests.back().prompt;
+    CHECK(revise.find("# Second plan, edited") != std::string::npos && revise.find("Add tests") != std::string::npos);
+    CHECK(!g_agent.requests.back().conversation.empty());
+
+    // A generated plan is only dropped once the user confirms.
+    g_agent.replies = {planReply("# Unwanted")};
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(wxID_CANCEL);
+    dialogs.Expect(wxID_NO); // keep reviewing
+    dialogs.Expect(wxID_CANCEL);
+    dialogs.Expect(wxID_YES); // discard
+    CHECK(!page->GeneratePlan());
+    CHECK(project.loadPlan({0, 0, 1}) == "# Changed plan\n");
+
+    // A failure is reported, and nothing is saved.
+    g_agent.replies = {"!The agent is not available"};
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(wxID_NO); // do not try again
+    CHECK(!page->GeneratePlan());
+    CHECK(project.loadPlan({0, 0, 1}) == "# Changed plan\n");
+
+    // The saved plan opens as it is; closing it unchanged asks nothing.
+    dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *) {
+        CHECK(plan->GetValue() == "# Changed plan\n");
+        return wxID_CANCEL;
+    }));
+    click(open);
+    // Changes to a saved plan start a new conversation that includes it.
+    g_agent.replies = {planReply("# Improved plan")};
+    dialogs.Expect(planDialog([](wxTextCtrl *, wxTextCtrl *feedback) {
+        feedback->SetValue("Shorter");
+        return wxID_REDO;
+    }));
+    dialogs.Expect(wxID_OK); // start
+    dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *) {
+        CHECK(plan->GetValue() == "# Improved plan\n");
+        return wxID_OK; // saving the open plan does not ask to replace it
+    }));
+    CHECK(page->OpenPlan());
+    CHECK(project.loadPlan({0, 0, 1}) == "# Improved plan\n");
+    const core::AgentRequest &improve = g_agent.requests.back();
+    CHECK(improve.conversation.empty());
+    CHECK(improve.prompt.find("A plan was written earlier") != std::string::npos);
+    CHECK(improve.prompt.find("# Changed plan") != std::string::npos && improve.prompt.find("Shorter") != std::string::npos);
+
+    // A done version needs no new plan, but its plan can still be opened.
+    panel->SetMet(0, 1, true);
+    for (const Check check : {Check::Done, Check::Reviewed, Check::Merged})
+        panel->SetCheck(0, check, true);
+    panel->SetVersionDone(true);
+    CHECK(!generate->IsEnabled() && open->IsEnabled());
+
+    dialogs.Expect(wxID_NO); // the instructions were never saved
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+    g_agent.state = core::AgentState::NotInstalled;
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -791,6 +951,7 @@ int main(int argc, char **argv)
     testGenerating(dir);
     testChoosingAgents(dir);
     testModelsAndLog(dir);
+    testPlans(dir);
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

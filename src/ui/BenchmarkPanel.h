@@ -21,10 +21,16 @@ class wxStaticText;
 class BenchmarkPanel : public wxPanel
 {
 public:
-    // onChanged runs after the file was saved or reloaded, onGenerate when the
-    // user wants the agent to suggest benchmarks.
-    BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged,
-                   std::function<void()> onGenerate);
+    // What the panel's buttons do outside the table.
+    struct Actions {
+        std::function<void()> generate;     // let the agent suggest benchmarks
+        std::function<void()> generatePlan; // let the agent write a plan of action
+        std::function<void()> openPlan;     // show the saved plan
+        std::function<bool()> hasPlan;      // whether there is a saved plan
+    };
+
+    // onChanged runs after the file was saved or reloaded.
+    BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std::function<void()> onChanged, Actions actions);
 
     void ShowVersion(const core::Version &version);
     // Shows the file's current contents again.
@@ -49,6 +55,8 @@ public:
     void Move(std::size_t row, int direction);
     // Marks the whole version as done, which locks its table, or reopens it.
     void SetVersionDone(bool done);
+    // Enables the buttons that can be used now.
+    void UpdateButtons();
 
 private:
     void AskAdd();
@@ -58,17 +66,19 @@ private:
     void SelectRow(std::size_t row);
     // Returns an error message, or "" if the table was saved.
     wxString Save(const core::BenchmarkTable &table);
-    void UpdateButtons();
     void SetMessage(const wxString &message, bool isError);
 
     core::BenchmarkFile &m_file;
     std::function<void()> m_onChanged;
+    Actions m_actions;
     core::Version m_version;
     core::BenchmarkTable m_table;
     std::set<std::string> m_collapsed; // titles of the benchmarks whose metrics are hidden
 
     BenchmarkModel *m_model = nullptr; // owned by m_list
     wxDataViewCtrl *m_list = nullptr;
+    wxButton *m_generatePlan = nullptr;
+    wxButton *m_openPlan = nullptr;
     wxButton *m_generate = nullptr;
     wxButton *m_add = nullptr;
     wxButton *m_edit = nullptr;

@@ -78,8 +78,7 @@ PlanGenerator::PlanGenerator(Agent &agent, std::filesystem::path folder, bool al
 {
 }
 
-PlanProposal PlanGenerator::start(const std::string &instructions, const std::vector<Benchmark> &benchmarks,
-                                  std::stop_token stop)
+std::string PlanGenerator::task(const std::string &instructions, const std::vector<Benchmark> &benchmarks)
 {
     m_conversation.clear();
     m_questionRounds = 0;
@@ -89,6 +88,24 @@ PlanProposal PlanGenerator::start(const std::string &instructions, const std::ve
                              : "- You cannot see the project's files. Work from the instructions and benchmarks alone.\n";
     prompt += "\nBenchmarks:\n" + listOf(benchmarks);
     prompt += "\n\n<instructions>\n" + instructions + "\n</instructions>\n";
+    return prompt;
+}
+
+PlanProposal PlanGenerator::start(const std::string &instructions, const std::vector<Benchmark> &benchmarks,
+                                  std::stop_token stop)
+{
+    return ask(task(instructions, benchmarks), stop);
+}
+
+PlanProposal PlanGenerator::improve(const std::string &instructions, const std::vector<Benchmark> &benchmarks,
+                                    const std::string &plan, const std::string &feedback, std::stop_token stop)
+{
+    std::string prompt = task(instructions, benchmarks);
+    prompt += "\nA plan was written earlier, and the user wants changes to it:\n\n<plan>\n" + trimmed(plan) +
+              "\n</plan>\n";
+    if (const std::string text = trimmed(feedback); !text.empty())
+        prompt += "\n<feedback>\n" + text + "\n</feedback>\n";
+    prompt += "\nReply with the complete new plan, keeping the parts that need no change as they are.\n";
     return ask(prompt, stop);
 }
 

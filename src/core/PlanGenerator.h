@@ -29,8 +29,13 @@ public:
     PlanProposal answer(const std::vector<Answer> &answers, std::stop_token stop);
     // plan: the plan as it stands, which the user may have edited.
     PlanProposal revise(const std::string &feedback, const std::string &plan, std::stop_token stop);
+    // Starts a new conversation about a plan written earlier, such as a saved one.
+    PlanProposal improve(const std::string &instructions, const std::vector<Benchmark> &benchmarks,
+                         const std::string &plan, const std::string &feedback, std::stop_token stop);
 
 private:
+    // Starts a new conversation: the task, the benchmarks and the instructions.
+    std::string task(const std::string &instructions, const std::vector<Benchmark> &benchmarks);
     PlanProposal ask(const std::string &prompt, std::stop_token stop);
 
     Agent &m_agent;

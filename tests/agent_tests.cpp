@@ -273,6 +273,15 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "[--tools] [Read,Glob,Grep]"));
     core::writeTextFile(mode, "empty-plan");
     CHECK(contains(errorOf([&] { planner.start("x", benchmarks, {}); }), "did not write a plan"));
+
+    // Changes to a saved plan start a new conversation with everything it needs.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    CHECK(planner.improve("Build \"a shop\"", benchmarks, "# Saved plan", "More tests", {}).plan.starts_with("# Revised"));
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "plan of action") && contains(log, "A plan was written earlier"));
+    CHECK(contains(log, "# Saved plan") && contains(log, "More tests") && contains(log, "Takes payment"));
+    CHECK(!contains(log, "--resume"));
     CHECK(fs::is_empty(project));
 
     const std::pair<const char *, const char *> problems[] = {

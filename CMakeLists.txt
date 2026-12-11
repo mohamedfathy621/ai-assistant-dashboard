@@ -30,9 +30,11 @@ find_package(wxWidgets CONFIG REQUIRED COMPONENTS aui core base)
 
 add_library(dashboard_ui STATIC
     src/ui/AgentBar.cpp
+    src/ui/AgentSteps.cpp
     src/ui/BenchmarkPanel.cpp
     src/ui/FolderTree.cpp
     src/ui/GenerateBenchmarks.cpp
+    src/ui/GeneratePlan.cpp
     src/ui/InstructionsEditor.cpp
     src/ui/LogPanel.cpp
     src/ui/MainFrame.cpp

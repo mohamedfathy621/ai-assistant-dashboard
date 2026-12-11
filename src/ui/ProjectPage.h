@@ -40,6 +40,10 @@ public:
     void RefreshFromDisk();
     // Lets the agent suggest benchmarks from the instructions on screen.
     void Generate();
+    // Lets the agent write a plan of action for the benchmarks, or shows the
+    // saved one. Both return true if a plan was saved.
+    bool GeneratePlan();
+    bool OpenPlan();
 
 private:
     wxWindow *CreateVersionPane(wxWindow *parent);

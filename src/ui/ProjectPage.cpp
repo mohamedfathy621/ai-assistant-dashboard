@@ -3,6 +3,7 @@
 #include "ui/BenchmarkPanel.h"
 #include "ui/FolderTree.h"
 #include "ui/GenerateBenchmarks.h"
+#include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
 
 #include <wx/splitter.h>
@@ -52,7 +53,9 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     splitter->SetMinimumPaneSize(FromDIP(130));
     splitter->SetSashGravity(0.5);
     m_editor = new InstructionsEditor(splitter, m_project, [this] { m_onTitleChanged(this); });
-    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); }, [this] { Generate(); });
+    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); },
+                                      {[this] { Generate(); }, [this] { GeneratePlan(); }, [this] { OpenPlan(); },
+                                       [this] { return m_project.hasPlan(m_version); }});
     splitter->SplitHorizontally(m_editor, m_benchmarks);
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -154,6 +157,24 @@ void ProjectPage::Generate()
                                   m_benchmarks->GetTable().benchmarks};
     GenerateBenchmarks(this, m_agentBar, request, m_allowReading,
                        [this](const std::vector<core::Benchmark> &list) { return m_benchmarks->AddAll(list); });
+}
+
+bool ProjectPage::GeneratePlan()
+{
+    const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
+                              m_benchmarks->GetTable().benchmarks};
+    const bool saved = ::GeneratePlan(this, m_agentBar, m_project, request, m_allowReading);
+    m_benchmarks->UpdateButtons();
+    return saved;
+}
+
+bool ProjectPage::OpenPlan()
+{
+    const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
+                              m_benchmarks->GetTable().benchmarks};
+    const bool saved = ::OpenPlan(this, m_agentBar, m_project, request, m_allowReading);
+    m_benchmarks->UpdateButtons();
+    return saved;
 }
 
 void ProjectPage::UpdateVersionList()
