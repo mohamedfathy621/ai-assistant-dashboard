@@ -10,9 +10,10 @@ namespace {
 constexpr int kMaxQuestionRounds = 3;
 
 const char *const kSchema = R"({
-"type":"object","additionalProperties":false,"required":["questions","plan"],
+"type":"object","additionalProperties":false,"required":["questions","title","plan"],
 "properties":{
 "questions":{"type":"array","items":{"type":"string"}},
+"title":{"type":"string"},
 "plan":{"type":"string"}}})";
 
 const char *const kTask =
@@ -28,7 +29,8 @@ Rules:
 - Benchmarks that are done, and metrics that are met, need no more work.
 - Name files by their path inside the project folder, such as src/main.cpp, as plain text rather than links.
 - Write in the language of the instructions.
-- If something important is missing or unclear, and different answers would lead to a different plan, reply with up to 5 short questions and an empty plan. Each question must make sense on its own, because the user sees them one at a time.
+- Give the plan a short title of a few words that says what it covers, without the version number.
+- If something important is missing or unclear, and different answers would lead to a different plan, reply with up to 5 short questions and an empty title and plan. Each question must make sense on its own, because the user sees them one at a time.
 - Otherwise reply with the plan and an empty list of questions.
 )";
 
@@ -60,13 +62,16 @@ PlanProposal parse(const std::string &text)
                 proposal.questions.push_back(question);
         }
         proposal.plan = trimmed(json.at("plan").get<std::string>());
+        proposal.title = trimmed(json.value("title", std::string()));
     } catch (const Json::exception &) {
         throw AgentError("The agent's answer could not be used. Please try again.");
     }
     if (proposal.questions.empty() && proposal.plan.empty())
         throw AgentError("The agent did not write a plan. Try giving more detailed instructions.");
-    if (!proposal.questions.empty())
+    if (!proposal.questions.empty()) {
         proposal.plan.clear();
+        proposal.title.clear();
+    }
     else
         proposal.plan += "\n";
     return proposal;
@@ -87,6 +92,9 @@ std::string PlanGenerator::task(const std::string &instructions, const std::vect
     prompt += m_allowReading ? "- You may read the project's files in the current folder, but only if you need them to "
                                "write a better plan. You cannot edit or create any files: only reply with the plan.\n"
                              : "- You cannot see the project's files. Work from the instructions and benchmarks alone.\n";
+    if (m_someBenchmarks)
+        prompt += "- The user chose only some of the version's benchmarks for this plan; the others are planned "
+                  "separately. Plan for these benchmarks alone.\n";
     prompt += "\nBenchmarks:\n" + listOf(benchmarks);
     prompt += "\n\n<instructions>\n" + instructions + "\n</instructions>\n";
     return prompt;

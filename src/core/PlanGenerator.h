@@ -11,9 +11,11 @@
 
 namespace core {
 
-// What the agent came back with: questions, or else the plan as Markdown.
+// What the agent came back with: questions, or else the plan as Markdown, with
+// a short title.
 struct PlanProposal {
     std::vector<std::string> questions;
+    std::string title;
     std::string plan;
 };
 
@@ -24,6 +26,10 @@ class PlanGenerator {
 public:
     // model: a model id, or empty for the agent's own default.
     PlanGenerator(Agent &agent, std::filesystem::path folder, bool allowReading, std::string model = {});
+
+    // The benchmarks given are only some of the version's, chosen by the user.
+    // Applies to conversations started after this.
+    void setSomeBenchmarks(bool some) { m_someBenchmarks = some; }
 
     PlanProposal start(const std::string &instructions, const std::vector<Benchmark> &benchmarks, std::stop_token stop);
     PlanProposal answer(const std::vector<Answer> &answers, std::stop_token stop);
@@ -41,6 +47,7 @@ private:
     Agent &m_agent;
     std::filesystem::path m_folder;
     bool m_allowReading;
+    bool m_someBenchmarks = false;
     std::string m_model;
     std::string m_conversation;
     int m_questionRounds = 0;

@@ -296,9 +296,12 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(plan.questions.size() == 1 && plan.plan.empty());
     plan = planner.answer({{"Which database should it use?", "SQLite"}}, {});
     CHECK(plan.questions.empty() && plan.plan == "# Plan\n\n1. Build the sign-in page.\n2. List the products.\n");
+    CHECK(plan.title == "Shop first");
     plan = planner.revise("Shorter", "# My edited plan", {});
-    CHECK(plan.plan == "# Revised plan\n\nAs you asked.\n");
+    CHECK(plan.plan == "# Revised plan\n\nAs you asked.\n" && plan.title.empty()); // a title is optional
     log = core::readTextFile(calls);
+    CHECK(contains(log, "\"title\"") && contains(log, "short title"));
+    CHECK(!contains(log, "only some of the version's benchmarks"));
     CHECK(contains(log, "plan of action") && contains(log, "Build \"a shop\""));
     CHECK(contains(log, "\"Takes payment\"") && contains(log, "\"met\": true"));
     CHECK(contains(log, "cannot edit or create any files: only reply with the plan"));
@@ -307,6 +310,14 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "[--tools] [Read,Glob,Grep]"));
     core::writeTextFile(mode, "empty-plan");
     CHECK(contains(errorOf([&] { planner.start("x", benchmarks, {}); }), "did not write a plan"));
+
+    // A plan for some of the version's benchmarks says so.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    core::PlanGenerator some(claude, project, false);
+    some.setSomeBenchmarks(true);
+    CHECK(some.start("x", benchmarks, {}).title == "Shop first");
+    CHECK(contains(core::readTextFile(calls), "only some of the version's benchmarks"));
 
     // Changes to a saved plan start a new conversation with everything it needs.
     retried([&] { fs::remove(calls); });

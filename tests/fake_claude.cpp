@@ -107,7 +107,7 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
         else if (mode == "empty-plan")
             std::cout << reply(R"({"questions":[],"plan":"  "})");
         else
-            std::cout << reply(R"({"questions":[],"plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})");
+            std::cout << reply(R"({"questions":[],"title":"Shop first","plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})");
         return 0;
     }
 

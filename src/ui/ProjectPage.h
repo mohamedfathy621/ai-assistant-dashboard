@@ -46,6 +46,8 @@ public:
     bool OpenPlan();
 
 private:
+    // Moves plans saved by earlier versions of the app into their new places.
+    void MigratePlans();
     wxWindow *CreateVersionPane(wxWindow *parent);
     void AskNewVersion();
     void ShowVersion(const core::Version &version);

@@ -25,7 +25,7 @@ struct Version {
 // A project folder and the data the dashboard keeps inside it:
 //   <folder>/.ai-dashboard/instructions/V-0.0.1.md
 //   <folder>/.ai-dashboard/benchmarks.json
-//   <folder>/.ai-dashboard/plans/V-0.0.1.md
+//   <folder>/.ai-dashboard/plans/V-0.0.1/   (see PlanStore)
 class Project {
 public:
     explicit Project(std::filesystem::path root);
@@ -47,12 +47,6 @@ public:
     std::string loadInstructions(const Version &version) const;
     void saveInstructions(const Version &version, std::string_view text) const;
 
-    // The plan of action for a version, as Markdown.
-    std::filesystem::path planFile(const Version &version) const;
-    bool hasPlan(const Version &version) const;
-    // Empty if there is no plan. Throws std::runtime_error on failure.
-    std::string loadPlan(const Version &version) const;
-    void savePlan(const Version &version, std::string_view text) const;
 
 private:
     std::filesystem::path m_root;

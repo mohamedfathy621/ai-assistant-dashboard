@@ -28,6 +28,7 @@ ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agen
     sizer->Add(splitter, wxSizerFlags(1).Expand());
     SetSizer(sizer);
 
+    MigratePlans();
     UpdateVersionList();
     ShowVersion(m_version);
 }
@@ -55,7 +56,7 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     m_editor = new InstructionsEditor(splitter, m_project, [this] { m_onTitleChanged(this); });
     m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); },
                                       {[this] { Generate(); }, [this] { GeneratePlan(); }, [this] { OpenPlan(); },
-                                       [this] { return m_project.hasPlan(m_version); }});
+                                       [this] { return !core::PlanStore(m_project).plans(m_version).empty(); }});
     splitter->SplitHorizontally(m_editor, m_benchmarks);
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -136,8 +137,18 @@ void ProjectPage::AskNewVersion()
     }
 }
 
+void ProjectPage::MigratePlans()
+{
+    try {
+        core::PlanStore(m_project).migrate(m_file);
+    } catch (const std::exception &) {
+        // Left where they are, and tried again next time.
+    }
+}
+
 void ProjectPage::RefreshFromDisk()
 {
+    MigratePlans();
     if (!m_file.refresh())
         return;
     m_benchmarks->Reload();
@@ -163,7 +174,7 @@ bool ProjectPage::GeneratePlan()
 {
     const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
                               m_benchmarks->GetTable().benchmarks};
-    const bool saved = ::GeneratePlan(this, m_agentBar, m_project, request, m_allowReading);
+    const bool saved = ::GeneratePlan(this, m_agentBar, m_project, request, m_allowReading).has_value();
     m_benchmarks->UpdateButtons();
     return saved;
 }
@@ -172,7 +183,11 @@ bool ProjectPage::OpenPlan()
 {
     const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
                               m_benchmarks->GetTable().benchmarks};
-    const bool saved = ::OpenPlan(this, m_agentBar, m_project, request, m_allowReading);
+    // The version's newest plan.
+    const auto plans = core::PlanStore(m_project).plans(m_version);
+    if (plans.empty())
+        return false;
+    const bool saved = ::OpenPlan(this, m_agentBar, m_project, request, plans.back(), m_allowReading).has_value();
     m_benchmarks->UpdateButtons();
     return saved;
 }

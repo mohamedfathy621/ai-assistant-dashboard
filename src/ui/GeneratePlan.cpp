@@ -4,8 +4,10 @@
 #include "ui/AgentBar.h"
 #include "ui/AgentSteps.h"
 
+#include <wx/checklst.h>
 #include <wx/wx.h>
 
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 
@@ -18,20 +20,96 @@ std::string textOf(const wxTextCtrl *field)
     return field->GetValue().Trim().Trim(false).utf8_string();
 }
 
+// Which of the version's benchmarks a plan is for: all of them at first.
+class ScopeDialog : public wxDialog
+{
+public:
+    ScopeDialog(wxWindow *parent, const core::Version &version, const std::vector<core::Benchmark> &benchmarks)
+        : wxDialog(parent, wxID_ANY, "Plan for " + version.toString(), wxDefaultPosition, wxDefaultSize,
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, kPlanScopeName)
+    {
+        auto *intro = new wxStaticText(this, wxID_ANY,
+                                       "Which benchmarks should the plan cover? The agent sees only those you choose.");
+        wxArrayString titles;
+        for (const core::Benchmark &benchmark : benchmarks)
+            titles.Add(wxString::FromUTF8(benchmark.title) + (benchmark.done ? " (done)" : ""));
+        m_list = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(460, 220)), titles, 0,
+                                    wxDefaultValidator, "plan-benchmarks");
+        for (unsigned i = 0; i < m_list->GetCount(); ++i)
+            m_list->Check(i);
+        auto *all = new wxButton(this, wxID_ANY, "Select All");
+        auto *none = new wxButton(this, wxID_ANY, "Select None");
+        auto *next = new wxButton(this, wxID_OK, "Next");
+        next->SetDefault();
+
+        auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+        buttons->Add(all, wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
+        buttons->Add(none);
+        buttons->AddStretchSpacer();
+        buttons->Add(next, wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
+        buttons->Add(new wxButton(this, wxID_CANCEL));
+        auto *sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(intro, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14)));
+        sizer->Add(m_list, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14)));
+        sizer->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(14)));
+        SetSizerAndFit(sizer);
+        CentreOnParent();
+
+        all->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { CheckAll(true); });
+        none->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { CheckAll(false); });
+        next->Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(!GetChosen().empty()); });
+    }
+
+    std::vector<std::size_t> GetChosen() const
+    {
+        std::vector<std::size_t> chosen;
+        for (unsigned i = 0; i < m_list->GetCount(); ++i) {
+            if (m_list->IsChecked(i))
+                chosen.push_back(i);
+        }
+        return chosen;
+    }
+
+private:
+    void CheckAll(bool check)
+    {
+        for (unsigned i = 0; i < m_list->GetCount(); ++i)
+            m_list->Check(i, check);
+    }
+
+    wxCheckListBox *m_list;
+};
+
+// "all 3 benchmarks", or "2 of 5 benchmarks: Shop, Sign in".
+wxString ScopeText(const core::Plan &plan, const std::vector<core::Benchmark> &covered)
+{
+    if (plan.allBenchmarks)
+        return wxString::Format("all %zu benchmark%s of %s", covered.size(), covered.size() == 1 ? "" : "s",
+                                plan.version.toString());
+    wxString titles;
+    for (const core::Benchmark &benchmark : covered)
+        titles += (titles.empty() ? "" : ", ") + wxString::FromUTF8(benchmark.title);
+    return wxString::Format("%zu benchmark%s: ", covered.size(), covered.size() == 1 ? "" : "s") + titles;
+}
+
 class PlanDialog : public wxDialog
 {
 public:
-    PlanDialog(wxWindow *parent, const core::Project &project, const core::Version &version, const std::string &plan,
-               const wxString &feedback, bool saved)
+    PlanDialog(wxWindow *parent, const wxString &where, const wxString &scope, const std::string &title,
+               const std::string &plan, const wxString &feedback, bool saved, const core::Version &version)
         : wxDialog(parent, wxID_ANY, "Plan for " + version.toString(), wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, kPlanDialogName)
     {
-        const wxString file = wxString(project.planFile(version).lexically_relative(project.root()).wstring());
         auto *intro = new wxStaticText(
             this, wxID_ANY,
-            saved ? "The plan saved in " + file + ". You can edit it, or ask the agent for changes."
-                  : "Read and edit the plan. Nothing is saved until you press Save, which writes it to " + file + ".");
+            (saved ? "The plan saved in " + where + ". You can edit it, or ask the agent for changes."
+                   : "Read and edit the plan. Nothing is saved until you press Save, which adds it to " + where +
+                         ".") +
+                "\nIt is for " + scope + ".");
         intro->Wrap(FromDIP(720));
+        m_title = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(title), wxDefaultPosition, wxDefaultSize, 0,
+                                 wxDefaultValidator, "plan-title");
+        m_title->SetHint("Plan");
 
         m_plan = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(plan), wxDefaultPosition, FromDIP(wxSize(720, 420)),
                                 wxTE_MULTILINE | wxTE_RICH2, wxDefaultValidator, "plan-text");
@@ -51,6 +129,11 @@ public:
         const auto wide = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14));
         auto *sizer = new wxBoxSizer(wxVERTICAL);
         sizer->Add(intro, wide);
+        auto *titleRow = new wxBoxSizer(wxHORIZONTAL);
+        titleRow->Add(new wxStaticText(this, wxID_ANY, "Title"),
+                      wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
+        titleRow->Add(m_title, wxSizerFlags(1));
+        sizer->Add(titleRow, wide);
         sizer->Add(m_plan, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14)));
         sizer->Add(new wxStaticText(this, wxID_ANY, "Want the agent to change something? Describe it here, then press "
                                                     "Ask for Changes:"),
@@ -66,9 +149,11 @@ public:
     }
 
     std::string GetPlan() const { return m_plan->GetValue().utf8_string(); }
+    std::string GetPlanTitle() const { return textOf(m_title); }
     wxString GetFeedback() const { return m_feedback->GetValue(); }
 
 private:
+    wxTextCtrl *m_title;
     wxTextCtrl *m_plan;
     wxTextCtrl *m_feedback;
 };
@@ -81,26 +166,59 @@ public:
         : m_parent(parent), m_agentBar(agentBar), m_project(project), m_request(request),
           m_allowReading(allowReading), m_name(wxString::FromUTF8(agentBar.GetAgent().name()))
     {
+        m_plan.version = request.version;
     }
 
-    bool Generate()
+    std::optional<core::Plan> Generate()
     {
-        const wxString text = m_name + " will write a plan of action for " + m_request.version.toString() +
-                              ": the steps to meet this version's benchmarks and their success metrics. It receives "
-                              "this version's instructions and benchmarks, and your answers and feedback. You review "
-                              "the plan before it is saved.";
+        if (m_request.benchmarks.empty()) {
+            wxMessageDialog(m_parent, "Add benchmarks to " + m_request.version.toString() + " first, then generate a "
+                                      "plan for them.", Title(), wxOK | wxICON_INFORMATION)
+                .ShowModal();
+            return std::nullopt;
+        }
+        ScopeDialog scope(m_parent, m_request.version, m_request.benchmarks);
+        if (scope.ShowModal() != wxID_OK)
+            return std::nullopt;
+        const std::vector<std::size_t> chosen = scope.GetChosen();
+        m_plan.allBenchmarks = chosen.size() == m_request.benchmarks.size();
+        for (const std::size_t index : chosen) {
+            m_covered.push_back(m_request.benchmarks[index]);
+            m_plan.benchmarks.push_back(core::snapshot(m_request.benchmarks[index]));
+        }
+
+        const wxString text = m_name + " will write a plan of action for " + ScopeText(m_plan, m_covered) +
+                              ": the steps to meet them and their success metrics. It receives this version's "
+                              "instructions, these benchmarks, and your answers and feedback. You review the plan "
+                              "before it is saved.";
         if (!Start("Generate plan", text, "Generate"))
-            return false;
+            return std::nullopt;
         const auto first = Ask([this](std::stop_token stop) {
-            return m_generator->start(m_request.instructions, m_request.benchmarks, stop);
+            return m_generator->start(m_request.instructions, m_covered, stop);
         });
-        return first && Review(first->plan, false);
+        if (!first)
+            return std::nullopt;
+        m_plan.title = first->title;
+        return Review(first->plan, false);
     }
 
-    bool Open(const std::string &plan) { return Review(plan, true); }
+    std::optional<core::Plan> Open(const core::Plan &plan)
+    {
+        m_plan = plan;
+        // The benchmarks it covers, as they are now.
+        for (const core::Benchmark &benchmark : m_request.benchmarks) {
+            const bool linked = std::any_of(plan.benchmarks.begin(), plan.benchmarks.end(),
+                                            [&](const core::PlannedBenchmark &p) { return p.id == benchmark.id; });
+            if (plan.allBenchmarks || linked)
+                m_covered.push_back(benchmark);
+        }
+        return Review(plan.text, true);
+    }
 
 private:
     using Step = std::function<core::PlanProposal(std::stop_token)>;
+
+    wxString Title() const { return "Plan for " + m_request.version.toString(); }
 
     bool Start(const wxString &title, const wxString &text, const wxString &button)
     {
@@ -108,28 +226,36 @@ private:
             !AskToStart(m_parent, m_agentBar.GetAgent(), title, text, button, m_allowReading))
             return false;
         m_generator.emplace(m_agentBar.GetAgent(), m_project.root(), m_allowReading, m_agentBar.GetModel());
+        m_generator->setSomeBenchmarks(!m_plan.allBenchmarks);
         return true;
     }
 
     // Shows the plan until it is saved, or the user gives up on it.
-    bool Review(std::string plan, bool saved)
+    std::optional<core::Plan> Review(std::string plan, bool saved)
     {
         const std::string original = plan;
+        const std::string originalTitle = m_plan.title;
         bool inConversation = !saved; // the agent wrote this plan in the current conversation
         wxString feedback;
+        const core::PlanStore store(m_project);
+        const wxString where =
+            saved ? wxString(store.textFile(m_plan).lexically_relative(m_project.root()).wstring())
+                  : wxString(store.textFile(m_plan).parent_path().lexically_relative(m_project.root()).wstring());
         while (true) {
-            PlanDialog dialog(m_parent, m_project, m_request.version, plan, feedback, saved);
+            PlanDialog dialog(m_parent, where, ScopeText(m_plan, m_covered), m_plan.title, plan, feedback, saved,
+                              m_request.version);
             const int choice = dialog.ShowModal();
             plan = dialog.GetPlan();
+            m_plan.title = dialog.GetPlanTitle();
             feedback = dialog.GetFeedback();
             if (choice == wxID_OK) {
-                if (Save(plan, saved))
-                    return true;
+                if (Save(plan))
+                    return m_plan;
             } else if (choice == ID_REVISE) {
                 if (!m_generator) {
-                    const wxString text = m_name + " will change the plan for " + m_request.version.toString() +
-                                          " as you asked. It receives the plan, this version's instructions and "
-                                          "benchmarks, and your feedback. You review the plan before it is saved.";
+                    const wxString text = m_name + " will change the plan as you asked. It receives the plan, this "
+                                          "version's instructions, the benchmarks it is for, and your feedback. You "
+                                          "review the plan before it is saved.";
                     if (!Start("Change plan", text, "Ask for Changes"))
                         continue;
                 }
@@ -137,46 +263,43 @@ private:
                 const std::string wanted = feedback.utf8_string();
                 const auto revised = Ask([&](std::stop_token stop) {
                     return inConversation ? m_generator->revise(wanted, plan, stop)
-                                          : m_generator->improve(m_request.instructions, m_request.benchmarks, plan,
-                                                                 wanted, stop);
+                                          : m_generator->improve(m_request.instructions, m_covered, plan, wanted, stop);
                 });
                 if (revised) {
                     plan = revised->plan;
+                    if (!revised->title.empty() && m_plan.title.empty())
+                        m_plan.title = revised->title;
                     feedback.clear();
                     inConversation = true;
                 }
-            } else if (plan == original && !inConversation) {
-                return false; // nothing to lose
+            } else if (plan == original && m_plan.title == originalTitle && !inConversation) {
+                return std::nullopt; // nothing to lose
             } else {
                 wxMessageDialog discard(m_parent, saved ? "Discard your changes to the plan?" : "Discard this plan?",
-                                        "Plan for " + m_request.version.toString(),
-                                        wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+                                        Title(), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
                 discard.SetYesNoLabels("Discard", "Keep Reviewing");
                 if (discard.ShowModal() == wxID_YES)
-                    return false;
+                    return std::nullopt;
             }
         }
     }
 
-    bool Save(const std::string &plan, bool saved)
+    bool Save(const std::string &plan)
     {
-        const wxString title = "Plan for " + m_request.version.toString();
-        if (!saved && m_project.hasPlan(m_request.version)) {
-            wxMessageDialog replace(m_parent,
-                                    "A plan for " + m_request.version.toString() + " is already saved. Replace it?",
-                                    title, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
-            replace.SetYesNoLabels("Replace", "Cancel");
-            if (replace.ShowModal() != wxID_YES)
-                return false;
-        }
+        core::Plan saving = m_plan;
+        saving.text = plan;
+        if (saving.title.empty())
+            saving.title = "Plan";
+        const core::PlanStore store(m_project);
         try {
-            m_project.savePlan(m_request.version, plan);
+            store.save(saving);
         } catch (const std::runtime_error &error) {
-            wxMessageDialog(m_parent, wxString("The plan was not saved. ") + error.what(), title, wxOK | wxICON_ERROR)
+            wxMessageDialog(m_parent, wxString("The plan was not saved. ") + error.what(), Title(), wxOK | wxICON_ERROR)
                 .ShowModal();
             return false;
         }
-        const std::u8string file = m_project.planFile(m_request.version).u8string();
+        m_plan = saving;
+        const std::u8string file = store.textFile(saving).u8string();
         m_agentBar.Report(core::LogKind::Info, "Saved the plan to " + std::string(file.begin(), file.end()) + ".");
         return true;
     }
@@ -197,8 +320,7 @@ private:
     std::optional<core::PlanProposal> RunStep(const Step &step)
     {
         core::PlanProposal proposal;
-        if (!RunAgentWork(m_parent, m_agentBar, "Plan for " + m_request.version.toString(),
-                          m_name + " is working on the plan. This can take a few minutes.",
+        if (!RunAgentWork(m_parent, m_agentBar, Title(), m_name + " is working on the plan. This can take a few minutes.",
                           [&](std::stop_token stop) { proposal = step(stop); }))
             return std::nullopt;
         return proposal;
@@ -210,28 +332,21 @@ private:
     const PlanRequest &m_request;
     bool &m_allowReading;
     wxString m_name;
+    core::Plan m_plan;                      // as it will be saved, but for its text
+    std::vector<core::Benchmark> m_covered; // the benchmarks it is for, as they are now
     std::optional<core::PlanGenerator> m_generator;
 };
 
 } // namespace
 
-bool GeneratePlan(wxWindow *parent, AgentBar &agentBar, const core::Project &project, const PlanRequest &request,
-                  bool &allowReading)
+std::optional<core::Plan> GeneratePlan(wxWindow *parent, AgentBar &agentBar, const core::Project &project,
+                                       const PlanRequest &request, bool &allowReading)
 {
     return PlanSession(parent, agentBar, project, request, allowReading).Generate();
 }
 
-bool OpenPlan(wxWindow *parent, AgentBar &agentBar, const core::Project &project, const PlanRequest &request,
-              bool &allowReading)
+std::optional<core::Plan> OpenPlan(wxWindow *parent, AgentBar &agentBar, const core::Project &project,
+                                   const PlanRequest &request, const core::Plan &plan, bool &allowReading)
 {
-    std::string plan;
-    try {
-        plan = project.loadPlan(request.version);
-    } catch (const std::runtime_error &error) {
-        wxMessageDialog(parent, wxString("The plan could not be read. ") + error.what(),
-                        "Plan for " + request.version.toString(), wxOK | wxICON_ERROR)
-            .ShowModal();
-        return false;
-    }
     return PlanSession(parent, agentBar, project, request, allowReading).Open(plan);
 }

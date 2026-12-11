@@ -89,13 +89,10 @@ void testProject(const fs::path &dir)
     // Looking at a project must not create anything in it.
     CHECK(project.versions().empty());
     CHECK(project.loadInstructions({0, 0, 1}).empty());
-    CHECK(!project.hasPlan({0, 0, 1}) && project.loadPlan({0, 0, 1}).empty());
     CHECK(fs::is_empty(root));
 
-    // Plans are Markdown files of their own, and do not count as versions.
-    project.savePlan({0, 0, 3}, "# Plan\n" + std::string(kArabic));
-    CHECK(fs::exists(root / ".ai-dashboard" / "plans" / "V-0.0.3.md"));
-    CHECK(project.hasPlan({0, 0, 3}) && project.loadPlan({0, 0, 3}) == "# Plan\n" + std::string(kArabic));
+    // Plans, in their own folder, do not count as versions.
+    core::writeTextFile(root / ".ai-dashboard" / "plans" / "V-0.0.3" / "plan.md", "# Plan");
     CHECK(project.versions().empty());
 
     project.saveInstructions({0, 0, 10}, "ten");

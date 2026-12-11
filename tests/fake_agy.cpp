@@ -113,7 +113,7 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
         else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
             printResult(success(R"({"questions":["Which database should it use?"],"plan":""})"));
         else
-            printResult(success(R"({"questions":[],"plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})"));
+            printResult(success(R"({"questions":[],"title":"Shop first","plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})"));
         return 0;
     }
 
