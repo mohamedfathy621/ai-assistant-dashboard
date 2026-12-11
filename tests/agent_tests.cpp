@@ -275,7 +275,7 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(logged(core::LogKind::Raw), R"("type":"tool_result")"));
     g_log.clear();
     // Without permission, the agent has no tools and does not see the folder.
-    CHECK(contains(log, "[--tools] []") && !contains(log, "[Read,Glob,Grep]"));
+    CHECK(contains(log, "[--tools] []") && !contains(log, "[Read,Glob,Grep]") && !contains(log, "--allowedTools"));
     CHECK(!contains(log, "my "));
 
     retried([&] { fs::remove(calls); });
@@ -284,6 +284,8 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(open.start("x", {}, {}).benchmarks.size() == 2);
     log = core::readTextFile(calls);
     CHECK(contains(log, "[--tools] [Read,Glob,Grep]"));
+    // In dontAsk mode the tools must be allowed too, or they are refused.
+    CHECK(contains(log, "[--allowedTools] [Read,Glob,Grep]"));
     CHECK(contains(log, "[--model] [sonnet]"));
     CHECK(contains(logged(core::LogKind::Info), "with model sonnet, reading the project"));
     const std::u8string name = project.filename().u8string();
@@ -301,6 +303,9 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "<plan>\n# Plan\n1. Add a cart.\n</plan>") && contains(log, "Build \"a shop\""));
     CHECK(contains(log, "Cover everything the plan asks for") && contains(log, "Existing one"));
     CHECK(!contains(log, "Cover everything the instructions ask for"));
+    core::writeTextFile(mode, "no-benchmarks");
+    CHECK(contains(errorOf([&] { fromPlan.fromPlan("x", "# Plan", {}, {}); }), "may already cover the plan's work"));
+    CHECK(contains(errorOf([&] { fromPlan.start("x", {}, {}); }), "more detailed instructions"));
 
     // A plan of action: questions, answers, then changes, in one conversation.
     retried([&] { fs::remove(calls); });

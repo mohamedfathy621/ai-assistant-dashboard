@@ -47,6 +47,7 @@ private:
     std::string m_model;
     std::string m_conversation;
     int m_questionRounds = 0;
+    bool m_fromPlan = false;
 };
 
 } // namespace core

@@ -60,7 +60,7 @@ std::string listOf(const std::vector<Benchmark> &benchmarks)
     return list.dump(1);
 }
 
-Proposal parse(const std::string &text)
+Proposal parse(const std::string &text, bool fromPlan)
 {
     Proposal proposal;
     try {
@@ -83,7 +83,9 @@ Proposal parse(const std::string &text)
         throw AgentError("The agent's answer could not be used. Please try again.");
     }
     if (proposal.questions.empty() && proposal.benchmarks.empty())
-        throw AgentError("The agent did not suggest any benchmarks. Try giving more detailed instructions.");
+        throw AgentError(fromPlan ? "The agent suggested no new benchmarks: the existing ones may already cover "
+                                    "the plan's work."
+                                  : "The agent did not suggest any benchmarks. Try giving more detailed instructions.");
     return proposal;
 }
 
@@ -115,6 +117,7 @@ std::string BenchmarkGenerator::task(const std::string &intro, const std::string
 Proposal BenchmarkGenerator::start(const std::string &instructions, const std::vector<Benchmark> &existing,
                                    std::stop_token stop)
 {
+    m_fromPlan = false;
     std::string prompt = task(kFromInstructions, "instructions", existing);
     prompt += "\n\n<instructions>\n" + instructions + "\n</instructions>\n";
     return ask(prompt, stop);
@@ -123,6 +126,7 @@ Proposal BenchmarkGenerator::start(const std::string &instructions, const std::v
 Proposal BenchmarkGenerator::fromPlan(const std::string &instructions, const std::string &plan,
                                       const std::vector<Benchmark> &existing, std::stop_token stop)
 {
+    m_fromPlan = true;
     std::string prompt = task(kFromPlan, "plan", existing);
     prompt += "\n\n<plan>\n" + trimmed(plan) + "\n</plan>\n";
     if (const std::string context = trimmed(instructions); !context.empty())
@@ -159,7 +163,7 @@ Proposal BenchmarkGenerator::revise(const std::string &feedback, const std::vect
 Proposal BenchmarkGenerator::ask(const std::string &prompt, std::stop_token stop)
 {
     const AgentReply reply = m_agent.ask({prompt, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
-    Proposal proposal = parse(reply.json);
+    Proposal proposal = parse(reply.json, m_fromPlan);
     m_conversation = reply.conversation;
     if (!proposal.questions.empty())
         ++m_questionRounds;

@@ -137,6 +137,8 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
 
     if (prompt.find("<feedback>") != std::string::npos)
         std::cout << reply(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metrics":["As you asked"]}]})");
+    else if (mode == "no-benchmarks")
+        std::cout << reply(R"({"questions":[],"benchmarks":[]})");
     else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
         std::cout << reply(R"({"questions":["Who will use the app?","Which languages should it support?"],"benchmarks":[]})");
     else
