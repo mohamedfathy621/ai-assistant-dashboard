@@ -20,7 +20,13 @@ const std::string kArabic = "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7"; // "marh
 
 void writeBytes(const fs::path &file, const std::string &bytes)
 {
-    std::ofstream(file, std::ios::binary) << bytes;
+    retried([&] {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << bytes;
+        out.close();
+        if (!out)
+            throw std::runtime_error("could not write the test file");
+    });
 }
 
 bool throws(const std::function<void()> &action)
@@ -222,7 +228,7 @@ int main()
     testSession(dir);
     testChecks();
     testBenchmarkFile(dir);
-    fs::remove_all(dir);
+    retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;
 }

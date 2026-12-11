@@ -30,6 +30,19 @@ std::string readFile(const fs::path &file)
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+// Antivirus programs briefly lock files that were just written, so a write that
+// fails is tried again for a while.
+void setMode(const fs::path &folder, const char *mode)
+{
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::ofstream out(folder / "mode.txt", std::ios::binary | std::ios::trunc);
+        if (out << mode && (out.close(), !out.fail()))
+            return;
+        Sleep(50);
+    }
+    std::cerr << "mode.txt could not be written";
+}
+
 std::string reply(const std::string &output)
 {
     return R"({"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":"",)"
@@ -138,7 +151,7 @@ int wmain(int argc, wchar_t **argv)
     const std::string mode = readFile(folder / "mode.txt");
     if (command == L"auth" && arguments.at(1) == L"login") {
         if (mode != "refuse-login")
-            std::ofstream(folder / "mode.txt") << "ready";
+            setMode(folder, "ready");
         return 0;
     }
     if (command == L"auth") {

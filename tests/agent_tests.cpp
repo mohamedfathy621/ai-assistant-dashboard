@@ -128,7 +128,7 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "[--tools] []") && !contains(log, "[Read,Glob,Grep]"));
     CHECK(!contains(log, "my "));
 
-    fs::remove(calls);
+    retried([&] { fs::remove(calls); });
     core::writeTextFile(mode, "ready");
     core::BenchmarkGenerator open(claude, project, true);
     CHECK(open.start("x", {}, {}).benchmarks.size() == 2);

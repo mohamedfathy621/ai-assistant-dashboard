@@ -461,7 +461,7 @@ int main(int argc, char **argv)
     testInstructions(dir);
     testBenchmarks(dir);
     testGenerating(dir);
-    fs::remove_all(dir);
+    retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;
 }
