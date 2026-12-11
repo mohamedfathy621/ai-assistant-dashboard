@@ -38,23 +38,41 @@ Everything is saved inside the project, where agents can read it too:
 }
 ```
 
-The list of open folders is kept in `%APPDATA%\AI Assistant Dashboard\session.txt`.
+The list of open folders is kept in `%APPDATA%\AI Assistant Dashboard\session.txt`, and
+the chosen agent in `agent.txt` next to it.
 
 ## Agents
 
-The app works without an agent. Claude Code is supported for now. The app can run its
-official installer and open its sign-in, but only if you choose to.
+The app works without an agent. Claude Code and Google Antigravity are supported. Choose
+one in the **Agent** list at the top right; only that one is checked and used, and the
+choice is remembered. The app can run the chosen agent's official installer and open its
+sign-in, but only if you choose to. When an agent is ready, **Sign Out...** signs it out
+on this computer.
 
 Press **Generate...** to get suggestions. The agent may ask questions first. You then
 choose which suggestions to add, or describe what to change. Nothing is saved until you
 accept.
 
 The agent receives the version's instructions, its existing benchmarks, and your answers
-and feedback. It can only read project files if you allow it, and it can never change
-files or run commands.
+and feedback. It can only read project files if you allow it, and it can never run
+commands. Agents always work with your own plan: API keys set in the environment
+(`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and similar) are hidden from them.
 
-Claude Code is a separate program with its own terms. You sign in to it yourself with
-your own account. This app does not include it, and does not see or store login details.
+The two agents protect your files in different ways:
+
+- Claude Code is started so that it cannot change files at all.
+- Antigravity has no such option. Without permission to read, it runs in an empty folder
+  and is refused even reading. With permission, it works in the project folder: it is told
+  not to edit or create files, and any change it tries is refused. Antigravity hooks that
+  the project itself sets up in `.agents/hooks.json` do run, so only allow reading for
+  projects you trust.
+
+Antigravity needs version 1.5.28 or newer, for signing in and out from the app. With an
+older version, the app offers to update it.
+
+Both agents are separate programs with their own terms. You sign in to them yourself
+with your own account. This app does not include them, and does not see or store login
+details.
 
 To add another provider, implement `core::Agent` (`src/core/Agent.h`) and choose it in
 `src/main.cpp`.
@@ -74,5 +92,5 @@ The app is built as `build/release/AiAssistantDashboard.exe`.
 
 - `src/core`: project data and file handling, with no dependency on the UI
 - `src/ui`: windows and controls
-- `tests`: tests for both, using a fake agent that needs no account
+- `tests`: tests for both, using fake agents that need no account
 - `third_party/nlohmann`: JSON for Modern C++ 3.12.0 (MIT licence)
