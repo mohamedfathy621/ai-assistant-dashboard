@@ -129,8 +129,8 @@ std::string PlanCheck::summary() const
         parts.push_back(parts.empty() ? plural(missing, "benchmark", "benchmarks") + " missing"
                                       : std::to_string(missing) + " missing");
     if (!added.empty())
-        parts.push_back(parts.empty() ? plural(added.size(), "benchmark", "benchmarks") + " added since"
-                                      : std::to_string(added.size()) + " added since");
+        parts.push_back(parts.empty() ? plural(added.size(), "new benchmark", "new benchmarks")
+                                      : std::to_string(added.size()) + " new");
     if (parts.empty())
         return "Up to date";
     std::string text = parts[0];

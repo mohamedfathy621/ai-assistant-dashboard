@@ -12,6 +12,7 @@ struct Settings {
     std::string agent;                         // the chosen agent's id, or "" for the first
     std::map<std::string, std::string> models; // agent id -> model id; missing for the default
     bool logOpen = false;                      // whether the agent log is shown
+    bool plansOpen = false;                    // whether the plans are shown
 };
 
 // Settings kept in a JSON file. A missing or damaged file gives the defaults.

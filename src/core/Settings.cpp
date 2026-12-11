@@ -46,6 +46,8 @@ SettingsFile::SettingsFile(std::filesystem::path file) : m_file(std::move(file))
     }
     if (json.contains("logOpen") && json["logOpen"].is_boolean())
         m_settings.logOpen = json["logOpen"].get<bool>();
+    if (json.contains("plansOpen") && json["plansOpen"].is_boolean())
+        m_settings.plansOpen = json["plansOpen"].get<bool>();
 }
 
 bool SettingsFile::change(const std::function<void(Settings &)> &edit)
@@ -56,7 +58,7 @@ bool SettingsFile::change(const std::function<void(Settings &)> &edit)
         if (!model.empty())
             models[agent] = model;
     }
-    const Json json = {{"agent", m_settings.agent}, {"models", models}, {"logOpen", m_settings.logOpen}};
+    const Json json = {{"agent", m_settings.agent}, {"models", models}, {"logOpen", m_settings.logOpen}, {"plansOpen", m_settings.plansOpen}};
     try {
         writeTextFile(m_file, json.dump(2) + "\n");
         return true;

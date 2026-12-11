@@ -38,6 +38,7 @@ add_library(dashboard_ui STATIC
     src/ui/GeneratePlan.cpp
     src/ui/InstructionsEditor.cpp
     src/ui/LogPanel.cpp
+    src/ui/PlansPanel.cpp
     src/ui/UsagePanel.cpp
     src/ui/MainFrame.cpp
     src/ui/ProjectPage.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Benchmarks.h"
+#include "core/Plans.h"
 #include "core/Project.h"
 
 #include <wx/panel.h>
@@ -9,6 +10,7 @@
 #include <vector>
 
 class AgentBar;
+struct PlanRequest;
 class BenchmarkPanel;
 class InstructionsEditor;
 class wxButton;
@@ -24,6 +26,9 @@ public:
                 std::function<void(ProjectPage *)> onTitleChanged);
 
     const core::Project &GetProject() const { return m_project; }
+    const core::BenchmarkFile &GetBenchmarkFile() const { return m_file; }
+    // Called when the plans, or the benchmarks they are for, may have changed.
+    void SetOnPlansChanged(std::function<void()> onPlansChanged) { m_onPlansChanged = std::move(onPlansChanged); }
     InstructionsEditor *GetEditor() const { return m_editor; }
     BenchmarkPanel *GetBenchmarks() const { return m_benchmarks; }
     // The tab title, marked with * while there is unsaved text.
@@ -40,12 +45,17 @@ public:
     void RefreshFromDisk();
     // Lets the agent suggest benchmarks from the instructions on screen.
     void Generate();
-    // Lets the agent write a plan of action for the benchmarks, or shows the
-    // saved one. Both return true if a plan was saved.
+    // Lets the agent write a plan of action for the benchmarks, or shows a
+    // saved one. Both return true if the plan was saved.
     bool GeneratePlan();
-    bool OpenPlan();
+    bool OpenPlan(const core::Plan &plan);
+    // Asks first. Returns true if the plan was deleted.
+    bool DeletePlan(const core::Plan &plan);
 
 private:
+    void PlansChanged();
+    // The request for a plan of the version: its instructions and benchmarks.
+    PlanRequest PlanRequestFor(const core::Version &version) const;
     // Moves plans saved by earlier versions of the app into their new places.
     void MigratePlans();
     wxWindow *CreateVersionPane(wxWindow *parent);
@@ -59,6 +69,7 @@ private:
     AgentBar &m_agentBar;
     bool m_allowReading = false;
     std::function<void(ProjectPage *)> m_onTitleChanged;
+    std::function<void()> m_onPlansChanged;
     std::vector<core::Version> m_versions;
     core::Version m_version;
 

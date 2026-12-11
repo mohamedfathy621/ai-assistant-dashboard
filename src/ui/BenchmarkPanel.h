@@ -25,8 +25,6 @@ public:
     struct Actions {
         std::function<void()> generate;     // let the agent suggest benchmarks
         std::function<void()> generatePlan; // let the agent write a plan of action
-        std::function<void()> openPlan;     // show the saved plan
-        std::function<bool()> hasPlan;      // whether there is a saved plan
     };
 
     // onChanged runs after the file was saved or reloaded.
@@ -78,7 +76,6 @@ private:
     BenchmarkModel *m_model = nullptr; // owned by m_list
     wxDataViewCtrl *m_list = nullptr;
     wxButton *m_generatePlan = nullptr;
-    wxButton *m_openPlan = nullptr;
     wxButton *m_generate = nullptr;
     wxButton *m_add = nullptr;
     wxButton *m_edit = nullptr;

@@ -366,7 +366,7 @@ void testPlans(const fs::path &dir)
     changed.benchmarks.push_back({"New one", {}});
     changed.benchmarks.back().id = "b-new";
     check = core::checkPlan(all, changed);
-    CHECK(check.summary() == "1 benchmark edited, 1 missing, 1 added since");
+    CHECK(check.summary() == "1 benchmark edited, 1 missing, 1 new");
     CHECK(check.links.at(1).state == core::LinkState::Missing && !check.links.at(1).current);
     CHECK(check.added.size() == 1 && check.added.at(0).title == "New one");
     // A plan for some benchmarks does not count new ones.
@@ -391,7 +391,7 @@ void testPlans(const fs::path &dir)
     writeBytes(folder / "by-hand.md", "# Mine\r\n\r\nSteps.");
     const auto byHand = store.load({1, 0, 0}, "by-hand");
     CHECK(byHand && byHand->title == "Mine" && byHand->allBenchmarks && byHand->error.empty());
-    CHECK(core::checkPlan(*byHand, table).summary() == "2 benchmarks added since");
+    CHECK(core::checkPlan(*byHand, table).summary() == "2 new benchmarks");
     writeBytes(folder / "by-hand.json", "{");
     CHECK(!store.load({1, 0, 0}, "by-hand")->error.empty());
     writeBytes(folder / "by-hand.json", R"({"benchmarks": [{"title": "no id"}]})");

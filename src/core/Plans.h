@@ -69,7 +69,7 @@ struct PlanCheck {
     std::vector<Benchmark> added;
 
     bool upToDate() const;
-    // "Up to date", or such as "1 benchmark edited, 2 missing".
+    // "Up to date", or such as "1 benchmark edited, 2 missing, 1 new".
     std::string summary() const;
 };
 

@@ -54,9 +54,11 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     splitter->SetMinimumPaneSize(FromDIP(130));
     splitter->SetSashGravity(0.5);
     m_editor = new InstructionsEditor(splitter, m_project, [this] { m_onTitleChanged(this); });
-    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] { UpdateVersionList(); },
-                                      {[this] { Generate(); }, [this] { GeneratePlan(); }, [this] { OpenPlan(); },
-                                       [this] { return !core::PlanStore(m_project).plans(m_version).empty(); }});
+    m_benchmarks = new BenchmarkPanel(splitter, m_file, [this] {
+        UpdateVersionList();
+        PlansChanged();
+    },
+                                      {[this] { Generate(); }, [this] { GeneratePlan(); }});
     splitter->SplitHorizontally(m_editor, m_benchmarks);
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
@@ -149,10 +151,11 @@ void ProjectPage::MigratePlans()
 void ProjectPage::RefreshFromDisk()
 {
     MigratePlans();
-    if (!m_file.refresh())
-        return;
-    m_benchmarks->Reload();
-    UpdateVersionList();
+    if (m_file.refresh()) {
+        m_benchmarks->Reload();
+        UpdateVersionList();
+    }
+    PlansChanged(); // their files may have changed too
 }
 
 void ProjectPage::Generate()
@@ -172,24 +175,61 @@ void ProjectPage::Generate()
 
 bool ProjectPage::GeneratePlan()
 {
-    const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
-                              m_benchmarks->GetTable().benchmarks};
+    const PlanRequest request = PlanRequestFor(m_version);
     const bool saved = ::GeneratePlan(this, m_agentBar, m_project, request, m_allowReading).has_value();
-    m_benchmarks->UpdateButtons();
+    if (saved)
+        PlansChanged();
     return saved;
 }
 
-bool ProjectPage::OpenPlan()
+PlanRequest ProjectPage::PlanRequestFor(const core::Version &version) const
 {
-    const PlanRequest request{m_version, m_editor->GetTextCtrl()->GetValue().Trim().utf8_string(),
-                              m_benchmarks->GetTable().benchmarks};
-    // The version's newest plan.
-    const auto plans = core::PlanStore(m_project).plans(m_version);
-    if (plans.empty())
-        return false;
-    const bool saved = ::OpenPlan(this, m_agentBar, m_project, request, plans.back(), m_allowReading).has_value();
-    m_benchmarks->UpdateButtons();
+    // The instructions on screen for this version, or else as saved.
+    std::string instructions;
+    if (version == m_version) {
+        instructions = m_editor->GetTextCtrl()->GetValue().Trim().utf8_string();
+    } else {
+        try {
+            instructions = m_project.loadInstructions(version);
+        } catch (const std::runtime_error &) {
+        }
+    }
+    return {version, instructions, m_file.table(version).benchmarks};
+}
+
+bool ProjectPage::OpenPlan(const core::Plan &plan)
+{
+    const PlanRequest request = PlanRequestFor(plan.version);
+    const bool saved = ::OpenPlan(this, m_agentBar, m_project, request, plan, m_allowReading).has_value();
+    if (saved)
+        PlansChanged();
     return saved;
+}
+
+bool ProjectPage::DeletePlan(const core::Plan &plan)
+{
+    wxMessageDialog ask(this,
+                        wxString::Format("Delete the plan \"%s\" for %s? Its test files, if any, are kept.",
+                                         wxString::FromUTF8(plan.title), plan.version.toString()),
+                        "Delete plan", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    ask.SetYesNoLabels("Delete", "Keep");
+    if (ask.ShowModal() != wxID_YES)
+        return false;
+    try {
+        core::PlanStore(m_project).remove(plan);
+    } catch (const std::runtime_error &error) {
+        wxMessageDialog(this, error.what(), "Delete plan", wxOK | wxICON_ERROR).ShowModal();
+        PlansChanged();
+        return false;
+    }
+    PlansChanged();
+    return true;
+}
+
+void ProjectPage::PlansChanged()
+{
+    if (m_onPlansChanged)
+        m_onPlansChanged();
 }
 
 void ProjectPage::UpdateVersionList()

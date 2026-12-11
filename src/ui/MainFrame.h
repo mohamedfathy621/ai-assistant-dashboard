@@ -17,6 +17,7 @@ class AgentLog;
 }
 class AgentBar;
 class LogPanel;
+class PlansPanel;
 class ProjectPage;
 class wxButton;
 class wxSplitterWindow;
@@ -42,6 +43,10 @@ public:
     bool IsLogShown() const;
     // Shows or hides the agent log on the left, and remembers that.
     void ShowLog(bool show);
+    PlansPanel *GetPlansPanel() const { return m_plansPanel; }
+    bool ArePlansShown() const;
+    // Shows or hides the current project's plans on the right, and remembers that.
+    void ShowPlans(bool show);
     ProjectPage *GetPage(std::size_t index) const;
     ProjectPage *GetCurrentPage() const;
 
@@ -67,11 +72,15 @@ private:
     core::SettingsFile m_settings;
     wxButton *m_openButton = nullptr;
     wxToggleButton *m_logButton = nullptr;
+    wxToggleButton *m_plansButton = nullptr;
     std::function<void()> m_stopWork; // set while an agent works
     bool m_closeAfterWork = false;
     wxSplitterWindow *m_split = nullptr;
     LogPanel *m_logPanel = nullptr;
     wxPanel *m_main = nullptr;
+    wxSplitterWindow *m_plansSplit = nullptr; // the projects, and the plans on the right
+    wxPanel *m_projects = nullptr;
+    PlansPanel *m_plansPanel = nullptr;
     wxPanel *m_welcome = nullptr;
     wxAuiNotebook *m_tabs = nullptr;
     AgentBar *m_agentBar = nullptr;

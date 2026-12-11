@@ -11,6 +11,7 @@
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
 #include "ui/MainFrame.h"
+#include "ui/PlansPanel.h"
 #include "ui/ProjectPage.h"
 #include "ui/UsagePanel.h"
 #include "ui/WorkDialog.h"
@@ -27,6 +28,7 @@
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
+#include <wx/tglbtn.h>
 #include <wx/timer.h>
 #include <wx/weakref.h>
 
@@ -851,7 +853,9 @@ void testPlans(const fs::path &dir)
     const core::PlanStore store(project);
     const auto plans = [&] { return store.plans({0, 0, 1}); };
     auto *generate = find<wxButton>(panel, "generate-plan");
-    auto *open = find<wxButton>(panel, "open-plan");
+    frame->ShowPlans(true);
+    auto *plansPanel = frame->GetPlansPanel();
+    auto *open = find<wxButton>(plansPanel, "open-plan");
     const auto planDialog = [](const std::function<int(wxTextCtrl *plan, wxTextCtrl *feedback)> &action) {
         return [action](wxDialog *dialog) {
             CHECK(dialog->GetName() == kPlanDialogName);
@@ -907,6 +911,10 @@ void testPlans(const fs::path &dir)
     CHECK(first.allBenchmarks && first.benchmarks.size() == 1);
     CHECK(first.benchmarks.at(0).id == panel->GetTable().benchmarks.at(0).id);
     CHECK(core::checkPlan(first, panel->GetTable()).upToDate());
+    // The Plans panel lists it after the newer version's plan.
+    CHECK(plansPanel->GetPlans().size() == 2 && plansPanel->GetPlans().at(1) == first);
+    CHECK(!open->IsEnabled());
+    plansPanel->Select(1);
     CHECK(open->IsEnabled());
     CHECK(g_agent.requests.size() == 2);
     const std::string &prompt = g_agent.requests.front().prompt;
@@ -988,7 +996,9 @@ void testPlans(const fs::path &dir)
     CHECK(!page->GeneratePlan());
     CHECK(plans().size() == 2);
 
-    // The newest plan opens as it is; closing it unchanged asks nothing.
+    // A plan opens from the Plans panel as it is; closing it unchanged asks nothing.
+    CHECK(plansPanel->GetPlans().size() == 3 && plansPanel->GetPlans().at(2) == second);
+    plansPanel->Select(2);
     dialogs.Expect(planDialog([](wxTextCtrl *plan, wxTextCtrl *) {
         CHECK(plan->GetValue() == "# Changed plan\n");
         return wxID_CANCEL;
@@ -1006,8 +1016,9 @@ void testPlans(const fs::path &dir)
         CHECK(plan->GetValue() == "# Improved plan\n");
         return wxID_OK;
     }));
-    CHECK(page->OpenPlan());
+    CHECK(page->OpenPlan(second));
     CHECK(plans().size() == 2 && plans().at(1).text == "# Improved plan\n" && plans().at(1).id == second.id);
+    CHECK(plansPanel->GetSelection() == 2u); // kept while the list is read again
     const core::AgentRequest &improve = g_agent.requests.back();
     CHECK(improve.conversation.empty());
     CHECK(improve.prompt.find("A plan was written earlier") != std::string::npos);
@@ -1022,12 +1033,108 @@ void testPlans(const fs::path &dir)
         panel->SetCheck(0, check, true);
     panel->SetVersionDone(true);
     CHECK(!generate->IsEnabled() && open->IsEnabled());
+    frame->ShowPlans(false);
 
     dialogs.Expect(wxID_NO); // the instructions were never saved
     frame->Close();
     wxTheApp->ProcessIdle();
     CHECK(dialogs.AllUsed());
     g_agent.state = core::AgentState::NotInstalled;
+}
+
+void testPlansPanel(const fs::path &dir)
+{
+    const fs::path one = dir / "plans-one";
+    const fs::path two = dir / "plans-two";
+    fs::create_directories(one);
+    fs::create_directories(two);
+    const fs::path session = dir / "plans-panel-session.txt";
+    {
+        // A project with a plan for all its benchmarks, and one for the second.
+        const core::Project project(one);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"Shop", {{"Lists products"}}}, {"Sign in", {{"Works"}}}}});
+        const auto table = file.table({0, 0, 1});
+        core::Plan all{{0, 0, 1}, "", "Everything", true, {}, {}, 0, "# All", ""};
+        core::acceptChanges(all, table);
+        core::Plan some{{0, 0, 1}, "", "Sign in only", false, {core::snapshot(table.benchmarks.at(1))}, {}, 0, "# S", ""};
+        const core::PlanStore store(project);
+        store.save(all);
+        store.save(some);
+    }
+
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    auto *plans = frame->GetPlansPanel();
+    auto *toggle = find<wxToggleButton>(frame, "plans-toggle");
+    const auto settings = [&] { return core::SettingsFile(settingsFor(session)).get(); };
+
+    // Shown with the toggle or the View menu, and remembered.
+    CHECK(!frame->ArePlansShown() && !toggle->GetValue() && !settings().plansOpen);
+    CHECK(plans->GetPage() == nullptr && plans->GetPlans().empty());
+    toggle->SetValue(true);
+    wxCommandEvent toggled(wxEVT_TOGGLEBUTTON, toggle->GetId());
+    toggled.SetEventObject(toggle);
+    toggled.SetInt(1);
+    toggle->ProcessWindowEvent(toggled);
+    CHECK(frame->ArePlansShown() && settings().plansOpen);
+    CHECK(frame->GetMenuBar()->IsChecked(frame->GetMenuBar()->FindMenuItem("View", "Plans")));
+
+    // The current project's plans, each with whether its benchmarks changed.
+    frame->OpenFolders({one, two});
+    CHECK(plans->GetPage() == frame->GetPage(1) && plans->GetPlans().empty());
+    frame->GetTabs()->SetSelection(0);
+    CHECK(plans->GetPage() == frame->GetPage(0));
+    CHECK(plans->GetPlans().size() == 2 && plans->GetPlans().at(0).title == "Everything");
+    CHECK(plans->GetStatus(0) == "Up to date" && plans->GetStatus(1) == "Up to date");
+    CHECK(plans->GetList()->GetTextValue(0, 2) == "All" && plans->GetList()->GetTextValue(1, 2) == "1");
+
+    // Changes to the benchmarks show at once, found by id, without an agent.
+    auto *panel = frame->GetPage(0)->GetBenchmarks();
+    panel->Move(1, -1); // moving is not a change
+    CHECK(plans->GetStatus(0) == "Up to date");
+    panel->SetMet(0, 0, true); // nor is a check
+    CHECK(plans->GetStatus(1) == "Up to date");
+    panel->Add({"Cart", {}});
+    CHECK(plans->GetStatus(0) == "1 new benchmark" && plans->GetStatus(1) == "Up to date");
+    panel->Delete(0); // Sign in
+    CHECK(plans->GetStatus(0) == "1 benchmark missing, 1 new");
+    CHECK(plans->GetStatus(1) == "1 benchmark missing");
+    // Also when another program changes them.
+    {
+        core::BenchmarkFile file(frame->GetPage(0)->GetProject());
+        auto changed = file.table({0, 0, 1});
+        changed.benchmarks.at(0).title = "Shop, edited";
+        file.save({0, 0, 1}, changed);
+    }
+    frame->GetPage(0)->RefreshFromDisk();
+    CHECK(plans->GetStatus(0) == "1 benchmark edited, 1 missing, 1 new");
+
+    // Deleting asks first.
+    plans->Select(1);
+    auto *remove = find<wxButton>(plans, "delete-plan");
+    CHECK(remove->IsEnabled());
+    dialogs.Expect(wxID_NO);
+    click(remove);
+    CHECK(plans->GetPlans().size() == 2);
+    dialogs.Expect(wxID_YES);
+    click(remove);
+    CHECK(plans->GetPlans().size() == 1 && core::PlanStore(frame->GetPage(0)->GetProject()).plans().size() == 1);
+    CHECK(!remove->IsEnabled());
+
+    // Its own button hides it; the choice holds next time.
+    click(find<wxButton>(plans, "hide-plans"));
+    CHECK(!frame->ArePlansShown() && !settings().plansOpen && !toggle->GetValue());
+    frame->ShowPlans(true);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    frame = newFrame(session);
+    CHECK(frame->ArePlansShown());
+    frame->ShowPlans(false);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
 }
 
 // Runs the action once the test agent is working, from the work's own loop. A
@@ -1229,6 +1336,7 @@ int main(int argc, char **argv)
     testChoosingAgents(dir);
     testModelsAndLog(dir);
     testPlans(dir);
+    testPlansPanel(dir);
     testStopping(dir);
     testUsage(dir);
     retried([&] { fs::remove_all(dir); });

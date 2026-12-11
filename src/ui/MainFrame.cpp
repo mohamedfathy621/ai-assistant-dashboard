@@ -4,6 +4,7 @@
 #include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
+#include "ui/PlansPanel.h"
 #include "ui/UsagePanel.h"
 #include "ui/ProjectPage.h"
 
@@ -20,7 +21,7 @@
 namespace fs = std::filesystem;
 
 namespace {
-enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE, ID_SHOW_LOG };
+enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE, ID_SHOW_LOG, ID_SHOW_PLANS };
 }
 
 MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs::path settingsFile,
@@ -38,9 +39,13 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_logButton = new wxToggleButton(toolbar, wxID_ANY, "Agent Log", wxDefaultPosition, wxDefaultSize, 0,
                                      wxDefaultValidator, "log-toggle");
     m_logButton->SetToolTip("Show or hide what the agents do while they work (Ctrl+Shift+L)");
+    m_plansButton = new wxToggleButton(toolbar, wxID_ANY, "Plans", wxDefaultPosition, wxDefaultSize, 0,
+                                       wxDefaultValidator, "plans-toggle");
+    m_plansButton->SetToolTip("Show or hide the plans saved for this project (Ctrl+Shift+P)");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
     toolbarSizer->Add(m_openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
     toolbarSizer->Add(m_logButton, wxSizerFlags().CenterVertical());
+    toolbarSizer->Add(m_plansButton, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(8)));
     m_agentBar = new AgentBar(toolbar, std::move(agents), m_settings);
     toolbarSizer->Add(m_agentBar, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
     toolbar->SetSizer(toolbarSizer);
@@ -59,8 +64,15 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_agentBar->SetOnChange(showUsageOf);
     showUsageOf();
     m_main = new wxPanel(m_split);
+    // The projects, and the plans on the right.
+    m_plansSplit = new wxSplitterWindow(m_main, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                        wxSP_LIVE_UPDATE | wxSP_NOBORDER | wxSP_3DSASH);
+    m_plansSplit->SetMinimumPaneSize(FromDIP(160));
+    m_plansSplit->SetSashGravity(1); // the plans keep their width when the window grows
+    m_projects = new wxPanel(m_plansSplit);
+    m_plansPanel = new PlansPanel(m_plansSplit, [this] { ShowPlans(false); });
 
-    m_welcome = new wxPanel(m_main);
+    m_welcome = new wxPanel(m_projects);
     auto *title = new wxStaticText(m_welcome, wxID_ANY, "No folders open");
     title->SetFont(title->GetFont().Scaled(1.6f).Bold());
     auto *hint = new wxStaticText(m_welcome, wxID_ANY,
@@ -72,7 +84,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     welcomeSizer->AddStretchSpacer();
     m_welcome->SetSizer(welcomeSizer);
 
-    m_tabs = new wxAuiNotebook(m_main, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+    m_tabs = new wxAuiNotebook(m_projects, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
                                    wxAUI_NB_WINDOWLIST_BUTTON | wxAUI_NB_CLOSE_ON_ALL_TABS |
                                    wxAUI_NB_MIDDLE_CLICK_CLOSE | wxBORDER_NONE);
@@ -81,7 +93,10 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     auto *mainSizer = new wxBoxSizer(wxVERTICAL);
     mainSizer->Add(m_welcome, wxSizerFlags(1).Expand());
     mainSizer->Add(m_tabs, wxSizerFlags(1).Expand());
-    m_main->SetSizer(mainSizer);
+    m_projects->SetSizer(mainSizer);
+    auto *plansSizer = new wxBoxSizer(wxVERTICAL);
+    plansSizer->Add(m_plansSplit, wxSizerFlags(1).Expand());
+    m_main->SetSizer(plansSizer);
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(toolbar, wxSizerFlags().Expand());
@@ -90,6 +105,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
 
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
     m_logButton->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); });
+    m_plansButton->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &event) { ShowPlans(event.IsChecked()); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent &event) {
         if (!GetPage(event.GetSelection())->GetEditor()->ConfirmLeave())
             event.Veto();
@@ -97,6 +113,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSED, [this](wxAuiNotebookEvent &) { OnTabClosed(); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent &event) {
         event.Skip();
+        m_plansPanel->ShowPage(GetCurrentPage());
         if (auto *page = GetCurrentPage()) {
             SetStatusText(page->GetProject().root().wstring());
             page->RefreshFromDisk();
@@ -124,6 +141,9 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_split->Initialize(m_main);
     m_logPanel->Hide();
     ShowLog(m_settings.get().logOpen);
+    m_plansSplit->Initialize(m_projects);
+    m_plansPanel->Hide();
+    ShowPlans(m_settings.get().plansOpen);
     UpdateView();
     SetWorkObserver(this);
 }
@@ -189,6 +209,25 @@ void MainFrame::ShowLog(bool show)
         m_settings.change([show](core::Settings &settings) { settings.logOpen = show; });
 }
 
+bool MainFrame::ArePlansShown() const
+{
+    return m_plansSplit->IsSplit();
+}
+
+void MainFrame::ShowPlans(bool show)
+{
+    if (show && !m_plansSplit->IsSplit()) {
+        m_plansSplit->SplitVertically(m_projects, m_plansPanel, -FromDIP(420));
+        m_plansPanel->Reload();
+    } else if (!show && m_plansSplit->IsSplit()) {
+        m_plansSplit->Unsplit(m_plansPanel);
+    }
+    m_plansButton->SetValue(show);
+    GetMenuBar()->Check(ID_SHOW_PLANS, show);
+    if (m_settings.get().plansOpen != show)
+        m_settings.change([show](core::Settings &settings) { settings.plansOpen = show; });
+}
+
 void MainFrame::CreateMenus()
 {
     auto *file = new wxMenu;
@@ -203,6 +242,7 @@ void MainFrame::CreateMenus()
 
     auto *view = new wxMenu;
     view->AppendCheckItem(ID_SHOW_LOG, "Agent &Log\tCtrl+Shift+L", "Show what the agents do while they work");
+    view->AppendCheckItem(ID_SHOW_PLANS, "&Plans\tCtrl+Shift+P", "Show the plans saved for the project");
 
     auto *bar = new wxMenuBar;
     bar->Append(file, "&File");
@@ -210,6 +250,7 @@ void MainFrame::CreateMenus()
     SetMenuBar(bar);
 
     Bind(wxEVT_MENU, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); }, ID_SHOW_LOG);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &event) { ShowPlans(event.IsChecked()); }, ID_SHOW_PLANS);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->ChooseFile(); }, ID_LOAD_FILE);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->Save(); }, wxID_SAVE);
@@ -287,6 +328,10 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
             if (position != wxNOT_FOUND)
                 m_tabs->SetPageText(position, changed->GetTitle());
         });
+        page->SetOnPlansChanged([this, page] {
+            if (m_plansPanel->GetPage() == page)
+                m_plansPanel->Reload();
+        });
         m_tabs->AddPage(page, page->GetTitle(), true);
         m_tabs->SetPageToolTip(m_tabs->GetPageCount() - 1, path);
     }
@@ -358,6 +403,7 @@ void MainFrame::UpdateView()
     m_welcome->Show(!hasTabs);
     m_tabs->Show(hasTabs);
     m_tabs->GetParent()->Layout();
+    m_plansPanel->ShowPage(GetCurrentPage());
     if (!hasTabs)
         SetStatusText("");
 }
