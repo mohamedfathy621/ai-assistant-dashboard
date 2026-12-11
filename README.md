@@ -51,9 +51,9 @@ sign-in, but only if you choose to. When an agent is ready, **Sign Out...** sign
 on this computer.
 
 The **Model** list next to it chooses the model the agent uses; each agent keeps its own
-choice. **Default** leaves it to the agent's own setting. Antigravity lists the models of
-your plan once you are signed in. Claude Code offers Opus, Sonnet and Haiku, the latest
-model of each family. With **Other…** you can type any model id the agent accepts.
+choice. **Default** leaves it to the agent's own setting. Once you are signed in, the list
+shows the models your plan offers, by name and full model id, as the agent reports them.
+For Claude Code this needs version 2.1.197 or later to show the full ids.
 
 **Agent Log** in the toolbar (or View > Agent Log, Ctrl+Shift+L) shows a panel on the
 left with what the agent does while it works: when it starts and with which model, each

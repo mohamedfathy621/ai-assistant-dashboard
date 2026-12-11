@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -189,6 +190,29 @@ int wmain(int argc, wchar_t **argv)
     }
 
     const std::string prompt{std::istreambuf_iterator<char>(std::cin), {}};
+
+    // The "initialize" request, answered with the models of the user's plan.
+    if (std::find(arguments.begin(), arguments.end(), L"--input-format") != arguments.end() &&
+        prompt.find(R"("subtype":"initialize")") != std::string::npos) {
+        if (mode == "old") {
+            std::cerr << "error: unknown option '--input-format'\n";
+            return 1;
+        }
+        if (mode == "refuse-init") {
+            std::cout << R"j({"type":"control_response","response":{"subtype":"error","request_id":"models",)j"
+                         R"j("error":"Not logged in"}})j" "\n";
+            return 1;
+        }
+        std::cout << R"j({"type":"control_response","response":{"subtype":"success","request_id":"models",)j"
+                     R"j("response":{"commands":[],"models":[)j"
+                     R"j({"value":"default","resolvedModel":"claude-test-opus-9","displayName":"Default (recommended)","description":"Opus"},)j"
+                     R"j({"value":"opus","resolvedModel":"claude-test-opus-9","displayName":"Opus 9","description":"Most capable"},)j"
+                     R"j({"value":"sonnet","resolvedModel":"claude-test-sonnet-9","displayName":"Sonnet 9","description":"Everyday"},)j"
+                     R"j({"value":"opus[1m]","resolvedModel":"claude-test-opus-9[1m]","displayName":"Opus 9 (1M context)","description":"Long"},)j"
+                     R"j({"value":"claude-test-old","displayName":"Old model","description":"No resolved id"}]}}})j" "\n";
+        return 0;
+    }
+
     std::ofstream calls(folder / "calls.txt", std::ios::binary | std::ios::app);
     calls << "folder: " << utf8(fs::current_path().wstring()) << "\narguments:";
     for (const std::wstring &argument : arguments)

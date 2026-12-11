@@ -22,7 +22,6 @@
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
-#include <wx/textdlg.h>
 
 #include <windows.h>
 
@@ -577,27 +576,22 @@ void testModelsAndLog(const fs::path &dir)
     auto *bar = frame->GetAgentBar();
     auto *models = dynamic_cast<wxChoice *>(wxWindow::FindWindowByName("model-choice", bar));
     CHECK(bar->GetChoice() == 0);
-    CHECK(models->GetCount() == 2 && models->GetStringSelection() == "Default");
+    CHECK(models->GetCount() == 1 && models->GetStringSelection() == "Default");
 
-    // The agent's models are listed once it is ready.
+    // The models of the agent's plan are listed once it is ready, with their
+    // full ids. There is nothing to type.
     CHECK(bar->EnsureReady());
-    CHECK(waitFor([&] { return models->GetCount() == 4; }));
-    CHECK(models->GetString(1) == "Model One" && models->GetString(2) == "Model Two");
-    CHECK(models->GetString(3) == wxString::FromUTF8("Other\xE2\x80\xA6"));
+    CHECK(waitFor([&] { return models->GetCount() == 3; }));
+    CHECK(models->GetString(1) == "Model One (m1)" && models->GetString(2) == "Model Two (m2)");
     choose(models, 2);
     CHECK(bar->GetModel() == "m2");
 
-    // Any other model id can be typed.
-    dialogs.Expect([](wxDialog *dialog) {
-        dynamic_cast<wxTextEntryDialog *>(dialog)->SetValue(" custom-model ");
-        return wxID_OK;
-    });
-    choose(models, 3);
-    CHECK(bar->GetModel() == "custom-model");
-    CHECK(models->GetStringSelection() == "custom-model");
-    dialogs.Expect(wxID_CANCEL); // typing nothing keeps the choice
-    choose(models, 4);
-    CHECK(bar->GetModel() == "custom-model");
+    // A model saved earlier that the agent no longer lists stays visible.
+    bar->SelectModel("custom-model");
+    CHECK(models->GetCount() == 4 && models->GetStringSelection() == "custom-model");
+    choose(models, 1);
+    CHECK(bar->GetModel() == "m1");
+    bar->SelectModel("custom-model");
 
     // The chosen model is used.
     g_agent.replies = {one};

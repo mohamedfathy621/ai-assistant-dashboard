@@ -5,7 +5,6 @@
 #include "ui/WorkDialog.h"
 
 #include <wx/choice.h>
-#include <wx/textdlg.h>
 #include <wx/wx.h>
 
 #include <algorithm>
@@ -110,7 +109,7 @@ void AgentBar::SelectModel(const std::string &model)
 
 void AgentBar::UpdateModelList()
 {
-    // Default, the agent's models, a model the user typed, then Other...
+    // Default, the agent's models, and a model saved earlier that is no longer listed.
     std::vector<core::AgentModel> models = m_models[m_current];
     const std::string chosen = GetModel();
     const bool known = std::any_of(models.begin(), models.end(), [&](const auto &model) { return model.id == chosen; });
@@ -122,12 +121,13 @@ void AgentBar::UpdateModelList()
     m_listedModels.clear();
     int selection = 0;
     for (const core::AgentModel &model : models) {
-        m_modelChoice->Append(wxString::FromUTF8(model.name));
+        // The name and the full id, so that the exact version is visible.
+        const bool sameAsId = model.name == model.id || model.name.find(model.id) != std::string::npos;
+        m_modelChoice->Append(wxString::FromUTF8(sameAsId ? model.name : model.name + " (" + model.id + ")"));
         m_listedModels.push_back(model.id);
         if (model.id == chosen)
             selection = static_cast<int>(m_modelChoice->GetCount()) - 1;
     }
-    m_modelChoice->Append(wxString::FromUTF8("Other\xE2\x80\xA6"));
     m_modelChoice->SetSelection(selection);
     m_modelChoice->SetToolTip(chosen.empty() ? wxString("The agent's own default model.")
                                              : "Model id: " + wxString::FromUTF8(chosen));
@@ -142,22 +142,8 @@ void AgentBar::OnModelChosen(int item)
         SelectModel("");
         return;
     }
-    if (static_cast<std::size_t>(item) <= m_listedModels.size()) {
+    if (static_cast<std::size_t>(item) <= m_listedModels.size())
         SelectModel(m_listedModels[item - 1]);
-        return;
-    }
-    // Other...: any model id the agent accepts.
-    wxTextEntryDialog dialog(this,
-                             "Type the id of the model " + wxString::FromUTF8(GetAgent().name()) +
-                                 " should use, as its own documentation names it.",
-                             "Other model", wxString::FromUTF8(GetModel()));
-    wxString typed;
-    if (dialog.ShowModal() == wxID_OK)
-        typed = dialog.GetValue().Trim().Trim(false);
-    if (!typed.empty())
-        SelectModel(typed.utf8_string());
-    else
-        UpdateModelList(); // back to the current choice
 }
 
 void AgentBar::FetchModels()

@@ -3,6 +3,8 @@
 #include "core/AgentJson.h"
 #include "core/Process.h"
 
+#include <algorithm>
+
 namespace fs = std::filesystem;
 using core::cli::Json;
 using core::cli::textField;
@@ -141,11 +143,58 @@ void ClaudeCode::signOut(std::stop_token stop)
     report(LogKind::Info, "Signed out of Claude Code.");
 }
 
-std::vector<AgentModel> ClaudeCode::models(std::stop_token)
+std::vector<AgentModel> ClaudeCode::models(std::stop_token stop)
 {
-    // Claude Code has no command that lists models. It accepts these aliases for
-    // the latest of each family, and full model ids, which the user can type.
-    return {{"opus", "Opus"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}};
+    // Claude Code tells the program that starts it which models the user's plan
+    // offers, in its answer to the "initialize" request. No prompt is sent, so
+    // this uses none of the plan.
+    ProcessOptions options;
+    options.input = R"({"type":"control_request","request_id":"models","request":{"subtype":"initialize"}})" "\n";
+    options.removedVariables = kApiKeyVariables;
+    options.folder = cli::emptyFolder();
+    options.timeout = std::chrono::seconds(60);
+    const std::vector<std::wstring> arguments = {
+        L"--print", L"--input-format", L"stream-json", L"--output-format", L"stream-json", L"--verbose",
+        L"--safe-mode", L"--restricted", L"--strict-mcp-config",
+        L"--permission-mode", L"dontAsk", L"--permission-prompts", L"none", L"--tools", L""};
+
+    Json answer;
+    const ProcessResult run = cli::runReported(log(), requireProgram(), arguments, options, stop, [&](const std::string &line) {
+        const Json event = Json::parse(line, nullptr, false);
+        if (answer.is_null() && textField(event, "type") == "control_response" && event.contains("response") &&
+            event["response"].is_object())
+            answer = event["response"];
+    });
+
+    if (!answer.is_object()) {
+        if (run.error.find("unknown option") != std::string::npos)
+            throw AgentError("This version of Claude Code is too old to list its models. "
+                             "Run \"claude update\" in a terminal and try again.");
+        throw AgentError("Claude Code could not list its models. " + cli::failureText(run));
+    }
+    if (textField(answer, "subtype") != "success")
+        throw AgentError("Claude Code could not list its models. " + cli::readable(textField(answer, "error")));
+
+    std::vector<AgentModel> models;
+    const auto list = answer.find("response");
+    if (list != answer.end() && list->is_object() && list->contains("models") && (*list)["models"].is_array()) {
+        for (const Json &model : (*list)["models"]) {
+            const std::string value = textField(model, "value");
+            // The app has its own Default.
+            if (value.empty() || value == "default")
+                continue;
+            // The full model id, such as claude-sonnet-5-5 for the "sonnet" alias.
+            const std::string resolved = textField(model, "resolvedModel");
+            const std::string id = resolved.empty() ? value : resolved;
+            const std::string shown = textField(model, "displayName");
+            const bool listed = std::any_of(models.begin(), models.end(), [&](const auto &m) { return m.id == id; });
+            if (!listed)
+                models.push_back({id, shown.empty() ? id : shown});
+        }
+    }
+    if (models.empty())
+        throw AgentError("Claude Code listed no models.");
+    return models;
 }
 
 AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)

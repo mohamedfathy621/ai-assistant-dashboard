@@ -191,7 +191,18 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     fs::create_directories(project);
     core::ClaudeCode claude({[fake] { return fake; }, fake, {}});
     claude.setLog(&g_log);
-    CHECK(claude.models({}).size() == 3 && claude.models({}).at(0).id == "opus");
+
+    // The models of the user's plan, by their full ids, from the "initialize" answer.
+    core::writeTextFile(mode, "ready");
+    const auto models = claude.models({});
+    CHECK(models.size() == 4); // not "default", and "opus" only once
+    CHECK(models.at(0).id == "claude-test-opus-9" && models.at(0).name == "Opus 9");
+    CHECK(models.at(1).id == "claude-test-sonnet-9" && models.at(2).id == "claude-test-opus-9[1m]");
+    CHECK(models.at(3).id == "claude-test-old" && models.at(3).name == "Old model");
+    core::writeTextFile(mode, "refuse-init");
+    CHECK(contains(errorOf([&] { claude.models({}); }), "could not list its models. Not logged in"));
+    core::writeTextFile(mode, "old");
+    CHECK(contains(errorOf([&] { claude.models({}); }), "too old"));
 
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
