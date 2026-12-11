@@ -1,7 +1,9 @@
 #include "check.h"
+#include "core/AgentLog.h"
 #include "core/Benchmarks.h"
 #include "core/Project.h"
 #include "core/Session.h"
+#include "core/Settings.h"
 #include "core/TextFile.h"
 
 #include <windows.h>
@@ -218,6 +220,58 @@ void testBenchmarkFile(const fs::path &dir)
 
 } // namespace
 
+void testSettings(const fs::path &dir)
+{
+    const fs::path folder = dir / "settings";
+    fs::create_directories(folder);
+    const fs::path file = folder / "settings.json";
+
+    // Nothing saved yet: the defaults, or the agent that version 1.0.1 kept.
+    CHECK(core::SettingsFile(file).get().agent.empty());
+    CHECK(!core::SettingsFile(file).get().logOpen);
+    writeBytes(folder / "agent.txt", "antigravity\n");
+    CHECK(core::SettingsFile(file).get().agent == "antigravity");
+
+    core::SettingsFile settings(file);
+    CHECK(settings.change([](core::Settings &s) {
+        s.models["claude-code"] = "opus";
+        s.models["antigravity"] = "gemini \xD9\x85";
+        s.models["empty"] = "";
+        s.logOpen = true;
+    }));
+    const core::Settings loaded = core::SettingsFile(file).get();
+    CHECK(loaded.agent == "antigravity");
+    CHECK(loaded.models.size() == 2 && loaded.models.at("claude-code") == "opus");
+    CHECK(loaded.models.at("antigravity") == "gemini \xD9\x85");
+    CHECK(loaded.logOpen);
+
+    // A saved file wins over agent.txt; a damaged one gives the defaults.
+    writeBytes(folder / "agent.txt", "claude-code\n");
+    CHECK(core::SettingsFile(file).get().agent == "antigravity");
+    writeBytes(file, "{not json");
+    CHECK(core::SettingsFile(file).get().models.empty());
+}
+
+void testAgentLog()
+{
+    core::AgentLog log;
+    int calls = 0;
+    log.setListener([&] { ++calls; });
+    log.write(core::LogKind::Info, "first");
+    log.write(core::LogKind::Raw, "second");
+    CHECK(calls == 2);
+    CHECK(log.entries().size() == 2 && log.entries().at(1).text == "second");
+    log.clear();
+    CHECK(calls == 3 && log.entries().empty());
+    log.setListener(nullptr);
+    for (std::size_t i = 0; i <= core::AgentLog::kMaxEntries; ++i)
+        log.write(core::LogKind::Raw, std::to_string(i));
+    CHECK(calls == 3);
+    // The oldest are dropped, so that a long run cannot use up the memory.
+    CHECK(log.entries().size() <= core::AgentLog::kMaxEntries);
+    CHECK(log.entries().back().text == std::to_string(core::AgentLog::kMaxEntries));
+}
+
 int main()
 {
     const fs::path dir = fs::temp_directory_path() / ("dashboard-core-" + std::to_string(GetCurrentProcessId()));
@@ -228,6 +282,8 @@ int main()
     testSession(dir);
     testChecks();
     testBenchmarkFile(dir);
+    testSettings(dir);
+    testAgentLog();
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;

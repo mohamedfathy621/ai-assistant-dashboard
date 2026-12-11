@@ -1,9 +1,12 @@
 #pragma once
 
+#include "core/AgentLog.h"
+
 #include <filesystem>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <vector>
 
 namespace core {
 
@@ -20,6 +23,11 @@ struct AgentStatus {
     std::string detail;
 };
 
+struct AgentModel {
+    std::string id;   // what the agent is given
+    std::string name; // what the user sees
+};
+
 struct AgentRequest {
     std::string prompt;
     std::string schema;       // JSON Schema that the reply must follow
@@ -28,6 +36,7 @@ struct AgentRequest {
     // Lets the agent read files in the folder. It can never run commands. Must
     // stay the same for the whole conversation.
     bool allowReading = false;
+    std::string model; // a model id, or empty for the agent's own default
 };
 
 struct AgentReply {
@@ -45,6 +54,7 @@ struct AgentError : std::runtime_error {
 //
 // All functions except the descriptions may take long: call them from a worker
 // thread. They throw Cancelled when stopped and std::runtime_error on failure.
+// While they work, they report what happens to the log, if there is one.
 class Agent {
 public:
     virtual ~Agent() = default;
@@ -63,7 +73,23 @@ public:
     virtual void install(std::stop_token stop) = 0;
     virtual void signIn(std::stop_token stop) = 0;
     virtual void signOut(std::stop_token stop) = 0;
+    // The models the user can choose from, besides the agent's own default.
+    virtual std::vector<AgentModel> models(std::stop_token stop) = 0;
     virtual AgentReply ask(const AgentRequest &request, std::stop_token stop) = 0;
+
+    // The log outlives the agent's work; nullptr for none.
+    void setLog(AgentLog *log) { m_log = log; }
+    AgentLog *log() const { return m_log; }
+
+protected:
+    void report(LogKind kind, std::string text) const
+    {
+        if (m_log)
+            m_log->write(kind, std::move(text));
+    }
+
+private:
+    AgentLog *m_log = nullptr;
 };
 
 } // namespace core

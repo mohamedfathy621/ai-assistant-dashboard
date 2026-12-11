@@ -1,8 +1,7 @@
 #include "core/Antigravity.h"
 
+#include "core/AgentJson.h"
 #include "core/Process.h"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,7 +10,8 @@
 #include <sstream>
 
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using core::cli::Json;
+using core::cli::textField;
 
 namespace core {
 namespace {
@@ -65,12 +65,6 @@ std::optional<VersionNumber> versionIn(const std::string &text)
     return std::nullopt;
 }
 
-std::string textField(const Json &json, const char *name)
-{
-    const auto field = json.find(name);
-    return field != json.end() && field->is_string() ? field->get<std::string>() : std::string();
-}
-
 bool mentions(std::string text, std::initializer_list<const char *> words)
 {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -103,6 +97,29 @@ Json resultOf(const std::string &output)
                            "credential"}))
         throw AgentError("Google Antigravity is not signed in, or the sign-in has expired.");
     throw AgentError("Google Antigravity says: " + message);
+}
+
+// What Antigravity says and does, from one of the events it prints as it works.
+void reportEvent(const Json &event, const std::function<void(LogKind, std::string)> &report)
+{
+    const std::string kind = textField(event, "event");
+    if (kind == "init" && !textField(event["init"], "model").empty()) {
+        report(LogKind::Info, "Model: " + textField(event["init"], "model"));
+        return;
+    }
+    if (kind != "step_update" || !event["step_update"].is_object())
+        return;
+    const Json &step = event["step_update"];
+    const std::string type = textField(step, "step_type");
+    const std::string state = textField(step, "state");
+    if (type == "tool" && state == "ACTIVE")
+        report(LogKind::Tool, cli::toolText(textField(step, "tool_name"),
+                                            step.contains("tool_info") ? step["tool_info"].value("parameters", Json())
+                                                                       : Json()));
+    else if (type == "agent_response" && !cli::readable(textField(step, "text_delta")).empty())
+        report(LogKind::Agent, textField(step, "text_delta"));
+    else if (state != "ACTIVE" && state != "DONE" && !state.empty())
+        report(LogKind::Error, "A step ended as " + state + (type.empty() ? "" : " (" + type + ")") + ".");
 }
 
 } // namespace
@@ -173,7 +190,8 @@ AgentStatus Antigravity::status(std::stop_token stop)
 
 void Antigravity::install(std::stop_token stop)
 {
-    const ProcessResult result = runProcess(m_setup.installer, m_setup.installerArguments, {}, stop);
+    report(LogKind::Info, "Installing Google Antigravity...");
+    const ProcessResult result = cli::runReported(log(), m_setup.installer, m_setup.installerArguments, {}, stop);
     if (result.exitCode != 0)
         throw AgentError("Google Antigravity was not installed. " + cli::failureText(result));
     const AgentStatus now = status(stop);
@@ -181,10 +199,12 @@ void Antigravity::install(std::stop_token stop)
         throw AgentError("The installer finished, but Google Antigravity was not found.");
     if (now.state == AgentState::Outdated)
         throw AgentError("The installer finished, but Google Antigravity is still too old. " + now.detail);
+    report(LogKind::Info, "Google Antigravity is installed.");
 }
 
 void Antigravity::signIn(std::stop_token stop)
 {
+    report(LogKind::Info, "Opened the Google Antigravity sign-in window.");
     ProcessOptions options;
     options.removedVariables = kApiKeyVariables;
     options.ownConsole = true;
@@ -192,16 +212,46 @@ void Antigravity::signIn(std::stop_token stop)
     const AgentStatus now = status(stop);
     if (now.state != AgentState::Ready)
         throw AgentError("The sign-in was not completed. " + now.detail);
+    report(LogKind::Info, "Signed in to Google Antigravity.");
 }
 
 void Antigravity::signOut(std::stop_token stop)
 {
+    report(LogKind::Info, "Signing out of Google Antigravity...");
     ProcessOptions options;
     options.removedVariables = kApiKeyVariables;
     options.timeout = std::chrono::seconds(60);
-    const ProcessResult result = runProcess(requireProgram(), {L"logout"}, options, stop);
+    const ProcessResult result = cli::runReported(log(), requireProgram(), {L"logout"}, options, stop);
     if (status(stop).state == AgentState::Ready)
         throw AgentError("Google Antigravity is still signed in. " + cli::failureText(result));
+    report(LogKind::Info, "Signed out of Google Antigravity.");
+}
+
+std::vector<AgentModel> Antigravity::models(std::stop_token stop)
+{
+    // "agy models" lists the models of the user's plan, one per line: the id, a
+    // tab, and the name. It needs a sign-in, and starts no conversation.
+    ProcessOptions options;
+    options.removedVariables = kApiKeyVariables;
+    options.timeout = std::chrono::seconds(60);
+    const ProcessResult result = runProcess(requireProgram(), {L"models"}, options, stop);
+    if (result.exitCode != 0)
+        throw AgentError("Google Antigravity could not list its models. " + cli::failureText(result));
+
+    std::vector<AgentModel> models;
+    std::istringstream lines(result.output);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos || tab == 0 || line.find(' ') < tab)
+            continue; // not a model, such as "Fetching available models..."
+        models.push_back({line.substr(0, tab), line.substr(tab + 1)});
+    }
+    if (models.empty())
+        throw AgentError("Google Antigravity listed no models. " + cli::failureText(result));
+    return models;
 }
 
 AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
@@ -222,12 +272,22 @@ AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
         L"--input-format", L"stream-json", L"--output-format", L"stream-json", L"--disable-slash-commands",
         L"--settings", wide(request.allowReading ? kReadingSettings : kClosedSettings),
         L"--json-schema", wide(request.schema)}; // plain ASCII
+    if (!request.model.empty()) {
+        arguments.push_back(L"--model");
+        arguments.push_back(wide(request.model));
+    }
     if (!request.conversation.empty()) {
         arguments.push_back(L"--conversation");
         arguments.push_back(wide(request.conversation));
     }
 
-    const ProcessResult run = runProcess(program, arguments, options, stop);
+    report(LogKind::Info, cli::startText(name(), request, options.folder));
+    const auto begin = std::chrono::steady_clock::now();
+    const ProcessResult run = cli::runReported(log(), program, arguments, options, stop, [this](const std::string &line) {
+        const Json event = Json::parse(line, nullptr, false);
+        if (event.is_object())
+            reportEvent(event, [this](LogKind kind, std::string text) { report(kind, std::move(text)); });
+    });
     const Json result = resultOf(run.output);
     if (!result.is_object()) {
         if (mentions(run.error, {"flag provided but not defined", "unknown flag"}))
@@ -247,6 +307,8 @@ AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
                              textField(denied->front(), "action") + "), and stopped. Please try again.");
         throw AgentError("Google Antigravity's answer could not be used. Please try again.");
     }
+    report(LogKind::Info,
+           "Google Antigravity finished in " + cli::duration(std::chrono::steady_clock::now() - begin) + ".");
     return {output->dump(), conversation};
 }
 

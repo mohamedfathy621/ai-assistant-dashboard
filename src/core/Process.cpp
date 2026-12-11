@@ -95,12 +95,28 @@ std::wstring environmentWithout(const std::vector<std::wstring> &removed)
     return block;
 }
 
-void readAll(HANDLE pipe, std::string &out)
+void readAll(HANDLE pipe, std::string &out, const ProcessOptions &options, bool error)
 {
     char buffer[4096];
     DWORD count = 0;
-    while (ReadFile(pipe, buffer, sizeof buffer, &count, nullptr) && count > 0)
+    std::size_t lineStart = 0;
+    const auto report = [&](std::size_t end) {
+        std::string line = out.substr(lineStart, end - lineStart);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        options.onLine(line, error);
+    };
+    while (ReadFile(pipe, buffer, sizeof buffer, &count, nullptr) && count > 0) {
         out.append(buffer, count);
+        if (!options.onLine)
+            continue;
+        for (std::size_t end = out.find('\n', lineStart); end != std::string::npos; end = out.find('\n', lineStart)) {
+            report(end);
+            lineStart = end + 1;
+        }
+    }
+    if (options.onLine && lineStart < out.size())
+        report(out.size());
 }
 
 void writeAll(Handle pipe, std::string_view text)
@@ -178,8 +194,8 @@ ProcessResult runProcess(const std::filesystem::path &program, const std::vector
         std::jthread writer, outputReader, errorReader;
         if (!options.ownConsole) {
             writer = std::jthread([&] { writeAll(std::move(input.write), options.input); });
-            outputReader = std::jthread([&] { readAll(output.read.get(), result.output); });
-            errorReader = std::jthread([&] { readAll(error.read.get(), result.error); });
+            outputReader = std::jthread([&] { readAll(output.read.get(), result.output, options, false); });
+            errorReader = std::jthread([&] { readAll(error.read.get(), result.error, options, true); });
         }
         const HANDLE events[] = {process.get(), stopEvent.get()};
         waited = WaitForMultipleObjects(2, events, FALSE,

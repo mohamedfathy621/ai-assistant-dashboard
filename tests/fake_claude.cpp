@@ -43,15 +43,27 @@ void setMode(const fs::path &folder, const char *mode)
     std::cerr << "mode.txt could not be written";
 }
 
+// A stream-json run: the start, what Claude says and does, then the result.
+std::string stream(const std::string &result)
+{
+    return std::string(R"({"type":"system","subtype":"init","session_id":"session-1","model":"claude-test-model"})") +
+           "\n" +
+           R"({"type":"assistant","message":{"content":[{"type":"text","text":"Looking at the project."},)"
+           R"({"type":"tool_use","name":"Read","input":{"file_path":"C:\\project\\README.md"}}]}})" + "\n" +
+           R"({"type":"user","message":{"content":[{"type":"tool_result","content":"# Readme"}]}})" + "\n" + result +
+           "\n";
+}
+
 std::string reply(const std::string &output)
 {
-    return R"({"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":"",)"
-           R"("structured_output":)" + output + "}";
+    return stream(R"({"type":"result","subtype":"success","is_error":false,"session_id":"session-1","result":"",)"
+                  R"("structured_output":)" + output + "}");
 }
 
 std::string failure(const std::string &fields)
 {
-    return R"({"type":"result","subtype":"success","is_error":true,"session_id":"session-1",)" + fields + "}";
+    return stream(R"({"type":"result","subtype":"success","is_error":true,"session_id":"session-1",)" + fields +
+                  "}");
 }
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
@@ -77,7 +89,7 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
         return 0;
     }
     if (mode == "unstructured") {
-        std::cout << R"({"type":"result","is_error":false,"session_id":"session-1","result":"I cannot do that"})";
+        std::cout << stream(R"({"type":"result","is_error":false,"session_id":"session-1","result":"I cannot do that"})");
         return 0;
     }
     if (mode == "slow")
@@ -113,6 +125,13 @@ int wmain(int argc, wchar_t **argv)
     }
     if (command == L"variable") {
         std::cout << (GetEnvironmentVariableW(arguments.at(1).c_str(), nullptr, 0) ? "set" : "missing");
+        return 0;
+    }
+    // Lines with both kinds of ending, the last one unfinished, on both streams.
+    if (command == L"lines") {
+        std::cout << "one\r\ntwo\n" << std::flush;
+        std::cerr << "warning\n" << std::flush;
+        std::cout << "three";
         return 0;
     }
     // Starts a copy of itself that holds the pipes open, then waits or ends.

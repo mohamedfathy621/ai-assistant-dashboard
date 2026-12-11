@@ -93,4 +93,42 @@ std::string failureText(const ProcessResult &result)
     return "It stopped with code " + std::to_string(result.exitCode) + ".";
 }
 
+ProcessResult runReported(AgentLog *log, const fs::path &program, const std::vector<std::wstring> &arguments,
+                          ProcessOptions options, std::stop_token stop,
+                          std::function<void(const std::string &line)> onOutputLine)
+{
+    options.onLine = [log, onOutputLine](const std::string &line, bool error) {
+        if (log && !line.empty()) {
+            try {
+                // Installers print in the console's code page, not UTF-8.
+                log->write(LogKind::Raw, decodeText(line));
+            } catch (const std::runtime_error &) {
+                log->write(LogKind::Raw, "(a line that is not text)");
+            }
+        }
+        if (!error && onOutputLine)
+            onOutputLine(line);
+    };
+    return runProcess(program, arguments, options, stop);
+}
+
+std::string startText(const std::string &agent, const AgentRequest &request, const fs::path &folder)
+{
+    const std::u8string where = folder.u8string();
+    return agent + (request.conversation.empty() ? " started" : " continued the conversation") + ", with " +
+           (request.model.empty() ? "its default model" : "model " + request.model) + ", " +
+           (request.allowReading ? "reading the project" : "without the project's files") + ", in " +
+           std::string(where.begin(), where.end());
+}
+
+std::string duration(std::chrono::steady_clock::duration time)
+{
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(time).count();
+    if (seconds < 60)
+        return std::to_string(seconds) + (seconds == 1 ? " second" : " seconds");
+    const auto minutes = seconds / 60;
+    return std::to_string(minutes) + (minutes == 1 ? " minute " : " minutes ") + std::to_string(seconds % 60) +
+           (seconds % 60 == 1 ? " second" : " seconds");
+}
+
 } // namespace core::cli

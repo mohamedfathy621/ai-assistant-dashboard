@@ -47,9 +47,17 @@ void setMode(const fs::path &folder, const char *mode)
 }
 
 // A stream-json run: the start event, then the result.
+// A stream-json run: the start, the steps as they happen, then the result.
 void printResult(const Json &result)
 {
-    std::cout << R"({"event":"init","conversation_id":"conversation-1","init":{"cwd":"x","tools":[]}})" << "\n";
+    std::cout << R"({"event":"init","conversation_id":"conversation-1","init":{"model":"agy-test-model","tools":[]}})"
+              << "\n";
+    std::cout << R"({"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool",)"
+                 R"("tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"C:\\project\\README.md"}}}})"
+              << "\n";
+    std::cout << R"({"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response",)"
+                 R"("text_delta":"Looking at the project."}})"
+              << "\n";
     std::cout << Json{{"event", "result"}, {"result", result}}.dump() << "\n";
 }
 
@@ -139,6 +147,14 @@ int wmain(int argc, wchar_t **argv)
 
     if (command == L"--version") {
         std::cout << (mode == "old" ? "1.1.13" : mode == "no-version" ? "unknown" : "1.5.28") << "\n";
+        return 0;
+    }
+    if (command == L"models") {
+        if (mode == "signed-out") {
+            std::cerr << "Error: not signed in\n";
+            return 1;
+        }
+        std::cout << "Fetching available models...\r\nagy-fast\tAgy Fast (Low)\r\nagy-deep\tAgy Deep (High)\r\n";
         return 0;
     }
     if (command == L"login" && arguments.size() > 1 && arguments[1] == L"--status") {

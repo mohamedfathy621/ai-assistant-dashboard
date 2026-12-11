@@ -1,11 +1,11 @@
 #include "core/ClaudeCode.h"
 
+#include "core/AgentJson.h"
 #include "core/Process.h"
 
-#include <nlohmann/json.hpp>
-
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+using core::cli::Json;
+using core::cli::textField;
 
 namespace core {
 namespace {
@@ -25,12 +25,6 @@ fs::path findClaude()
         {"claude.exe", fs::path("node_modules") / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"});
 }
 
-std::string textField(const Json &json, const char *name)
-{
-    const auto field = json.find(name);
-    return field != json.end() && field->is_string() ? field->get<std::string>() : std::string();
-}
-
 // Claude reports problems such as no login, no internet or a used-up plan here.
 [[noreturn]] void throwReported(const Json &json)
 {
@@ -40,6 +34,22 @@ std::string textField(const Json &json, const char *name)
         throw AgentError("Claude Code is not signed in, or the sign-in has expired.");
     const std::string message = cli::readable(textField(json, "result"));
     throw AgentError(message.empty() ? "Claude Code reported an unknown problem." : "Claude Code says: " + message);
+}
+
+// What Claude says and does in one of its messages.
+void reportMessage(const Json &event, const std::function<void(LogKind, std::string)> &report)
+{
+    const auto message = event.find("message");
+    if (message == event.end() || !message->is_object() || !message->contains("content") ||
+        !(*message)["content"].is_array())
+        return;
+    for (const Json &part : (*message)["content"]) {
+        const std::string type = textField(part, "type");
+        if (type == "text" && !cli::readable(textField(part, "text")).empty())
+            report(LogKind::Agent, textField(part, "text"));
+        else if (type == "tool_use" && part.contains("input"))
+            report(LogKind::Tool, cli::toolText(textField(part, "name"), part["input"]));
+    }
 }
 
 } // namespace
@@ -97,15 +107,18 @@ AgentStatus ClaudeCode::status(std::stop_token stop)
 
 void ClaudeCode::install(std::stop_token stop)
 {
-    const ProcessResult result = runProcess(m_setup.installer, m_setup.installerArguments, {}, stop);
+    report(LogKind::Info, "Installing Claude Code...");
+    const ProcessResult result = cli::runReported(log(), m_setup.installer, m_setup.installerArguments, {}, stop);
     if (result.exitCode != 0)
         throw AgentError("Claude Code was not installed. " + cli::failureText(result));
     if (m_setup.find().empty())
         throw AgentError("The installer finished, but Claude Code was not found.");
+    report(LogKind::Info, "Claude Code is installed.");
 }
 
 void ClaudeCode::signIn(std::stop_token stop)
 {
+    report(LogKind::Info, "Opened the Claude Code sign-in window.");
     ProcessOptions options;
     options.removedVariables = kApiKeyVariables;
     options.ownConsole = true;
@@ -113,16 +126,26 @@ void ClaudeCode::signIn(std::stop_token stop)
     const AgentStatus now = status(stop);
     if (now.state != AgentState::Ready)
         throw AgentError("The sign-in was not completed. " + now.detail);
+    report(LogKind::Info, "Signed in to Claude Code.");
 }
 
 void ClaudeCode::signOut(std::stop_token stop)
 {
+    report(LogKind::Info, "Signing out of Claude Code...");
     ProcessOptions options;
     options.removedVariables = kApiKeyVariables;
     options.timeout = std::chrono::seconds(60);
-    const ProcessResult result = runProcess(requireProgram(), {L"auth", L"logout"}, options, stop);
+    const ProcessResult result = cli::runReported(log(), requireProgram(), {L"auth", L"logout"}, options, stop);
     if (status(stop).state == AgentState::Ready)
         throw AgentError("Claude Code is still signed in. " + cli::failureText(result));
+    report(LogKind::Info, "Signed out of Claude Code.");
+}
+
+std::vector<AgentModel> ClaudeCode::models(std::stop_token)
+{
+    // Claude Code has no command that lists models. It accepts these aliases for
+    // the latest of each family, and full model ids, which the user can type.
+    return {{"opus", "Opus"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}};
 }
 
 AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
@@ -138,32 +161,52 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
         options.folder = cli::emptyFolder();
     }
 
-    const std::wstring schema(request.schema.begin(), request.schema.end()); // plain ASCII
+    const auto wide = [](const std::string &ascii) { return std::wstring(ascii.begin(), ascii.end()); };
     std::vector<std::wstring> arguments = {
-        L"--print", L"--output-format", L"json", L"--json-schema", schema,
+        // Events as they happen, so that the log can show the work.
+        L"--print", L"--output-format", L"stream-json", L"--verbose", L"--json-schema", wide(request.schema),
         // Ignore the project's own hooks, plugins, servers and settings, which
         // could run programs, and keep file access inside the folder.
         L"--safe-mode", L"--restricted", L"--strict-mcp-config",
         L"--permission-mode", L"dontAsk", L"--permission-prompts", L"none",
         L"--tools", request.allowReading ? L"Read,Glob,Grep" : L""};
+    if (!request.model.empty()) {
+        arguments.push_back(L"--model");
+        arguments.push_back(wide(request.model));
+    }
     if (!request.conversation.empty()) {
         arguments.push_back(L"--resume");
-        arguments.emplace_back(request.conversation.begin(), request.conversation.end());
+        arguments.push_back(wide(request.conversation));
     }
 
-    const ProcessResult result = runProcess(program, arguments, options, stop);
-    const Json json = Json::parse(result.output, nullptr, false);
-    if (!json.is_object()) {
-        if (result.error.find("unknown option") != std::string::npos)
+    report(LogKind::Info, cli::startText(name(), request, options.folder));
+    const auto begin = std::chrono::steady_clock::now();
+    Json result;
+    const ProcessResult run = cli::runReported(log(), program, arguments, options, stop, [&](const std::string &line) {
+        const Json event = Json::parse(line, nullptr, false);
+        if (!event.is_object())
+            return;
+        const std::string type = textField(event, "type");
+        if (type == "result")
+            result = event;
+        else if (type == "system" && textField(event, "subtype") == "init" && !textField(event, "model").empty())
+            report(LogKind::Info, "Model: " + textField(event, "model"));
+        else if (type == "assistant")
+            reportMessage(event, [this](LogKind kind, std::string text) { report(kind, std::move(text)); });
+    });
+
+    if (!result.is_object()) {
+        if (run.error.find("unknown option") != std::string::npos)
             throw AgentError("This version of Claude Code is too old. Run \"claude update\" in a terminal and try again.");
-        throw AgentError("Claude Code did not answer. " + cli::failureText(result));
+        throw AgentError("Claude Code did not answer. " + cli::failureText(run));
     }
-    if (json.contains("is_error") && json["is_error"] == true)
-        throwReported(json);
-    const std::string conversation = textField(json, "session_id");
-    if (!json.contains("structured_output") || conversation.empty())
+    if (result.contains("is_error") && result["is_error"] == true)
+        throwReported(result);
+    const std::string conversation = textField(result, "session_id");
+    if (!result.contains("structured_output") || conversation.empty())
         throw AgentError("Claude Code's answer could not be used. Please try again.");
-    return {json["structured_output"].dump(), conversation};
+    report(LogKind::Info, "Claude Code finished in " + cli::duration(std::chrono::steady_clock::now() - begin) + ".");
+    return {result["structured_output"].dump(), conversation};
 }
 
 } // namespace core

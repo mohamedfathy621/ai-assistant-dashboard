@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <mutex>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -29,6 +30,19 @@ std::string errorOf(const std::function<void()> &action)
 bool contains(const std::string &text, const std::string &part)
 {
     return text.find(part) != std::string::npos;
+}
+
+core::AgentLog g_log;
+
+// Everything of one kind in the log, a line each.
+std::string logged(core::LogKind kind)
+{
+    std::string text;
+    for (const core::LogEntry &entry : g_log.entries()) {
+        if (entry.kind == kind)
+            text += entry.text + "\n";
+    }
+    return text;
 }
 
 // Runs the action, cancels it after a moment and checks that it ends quickly.
@@ -75,6 +89,19 @@ void testProcess(const fs::path &program)
     options.timeout = std::chrono::milliseconds(300);
     CHECK(contains(errorOf([&] { core::runProcess(program, {L"sleep"}, options, {}); }), "too long"));
     CHECK(contains(errorOf([&] { core::runProcess("C:\\missing.exe", {}, {}, {}); }), "could not be started"));
+
+    // Each line is passed on as it comes, without its ending.
+    std::mutex mutex;
+    std::vector<std::string> out, err;
+    options = {};
+    options.onLine = [&](const std::string &line, bool error) {
+        std::lock_guard lock(mutex);
+        (error ? err : out).push_back(line);
+    };
+    const auto lines = core::runProcess(program, {L"lines"}, options, {});
+    CHECK((out == std::vector<std::string>{"one", "two", "three"}));
+    CHECK((err == std::vector<std::string>{"warning"}));
+    CHECK(lines.output == "one\r\ntwo\nthree");
 }
 
 void testSetup(const fs::path &fake, const fs::path &dir)
@@ -163,6 +190,8 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     const fs::path project = dir / L"my \x0645 project";
     fs::create_directories(project);
     core::ClaudeCode claude({[fake] { return fake; }, fake, {}});
+    claude.setLog(&g_log);
+    CHECK(claude.models({}).size() == 3 && claude.models({}).at(0).id == "opus");
 
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
@@ -180,16 +209,30 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "Split it") && contains(log, "Users can sign in"));
     CHECK(contains(log, "[--resume] [session-1]"));
     CHECK(contains(log, "[--safe-mode] [--restricted] [--strict-mcp-config]"));
+    CHECK(contains(log, "[--output-format] [stream-json] [--verbose]"));
+    CHECK(!contains(log, "--model")); // the default model
+
+    // The log shows the work as it happens, readable and raw.
+    const std::string info = logged(core::LogKind::Info);
+    CHECK(contains(info, "Claude Code started, with its default model, without the project's files"));
+    CHECK(contains(info, "Claude Code continued the conversation"));
+    CHECK(contains(info, "Model: claude-test-model") && contains(info, "Claude Code finished in"));
+    CHECK(contains(logged(core::LogKind::Agent), "Looking at the project."));
+    CHECK(contains(logged(core::LogKind::Tool), "Read: C:\\project\\README.md"));
+    CHECK(contains(logged(core::LogKind::Raw), R"("type":"tool_result")"));
+    g_log.clear();
     // Without permission, the agent has no tools and does not see the folder.
     CHECK(contains(log, "[--tools] []") && !contains(log, "[Read,Glob,Grep]"));
     CHECK(!contains(log, "my "));
 
     retried([&] { fs::remove(calls); });
     core::writeTextFile(mode, "ready");
-    core::BenchmarkGenerator open(claude, project, true);
+    core::BenchmarkGenerator open(claude, project, true, "sonnet");
     CHECK(open.start("x", {}, {}).benchmarks.size() == 2);
     log = core::readTextFile(calls);
     CHECK(contains(log, "[--tools] [Read,Glob,Grep]"));
+    CHECK(contains(log, "[--model] [sonnet]"));
+    CHECK(contains(logged(core::LogKind::Info), "with model sonnet, reading the project"));
     const std::u8string name = project.filename().u8string();
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(fs::is_empty(project));
@@ -212,7 +255,18 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     const fs::path project = dir / L"agy \x0645 project";
     fs::create_directories(project);
     core::Antigravity agy({[fake] { return fake; }, fake, {}});
+    agy.setLog(&g_log);
+    g_log.clear();
     SetEnvironmentVariableW(L"GEMINI_API_KEY", L"key");
+
+    // The models of the user's plan, from "agy models".
+    core::writeTextFile(mode, "ready");
+    const auto models = agy.models({});
+    CHECK(models.size() == 2);
+    CHECK(models.at(0).id == "agy-fast" && models.at(0).name == "Agy Fast (Low)");
+    CHECK(models.at(1).id == "agy-deep");
+    core::writeTextFile(mode, "signed-out");
+    CHECK(contains(errorOf([&] { agy.models({}); }), "not signed in"));
 
     // Questions, answers, then feedback, all in one conversation.
     core::writeTextFile(mode, "questions");
@@ -236,14 +290,23 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "\"toolPermission\":\"strict\"") && !contains(log, "request-review"));
     CHECK(contains(log, "\"deny\":[\"command(*)\",\"mcp(*)\"]"));
     CHECK(!contains(log, "agy "));
-    CHECK(!contains(log, "--mode") && !contains(log, "--dangerously"));
+    CHECK(!contains(log, "--mode") && !contains(log, "--dangerously") && !contains(log, "--model"));
+
+    // The log shows the work as it happens, readable and raw.
+    const std::string info = logged(core::LogKind::Info);
+    CHECK(contains(info, "Google Antigravity started, with its default model, without the project's files"));
+    CHECK(contains(info, "Model: agy-test-model") && contains(info, "Google Antigravity finished in"));
+    CHECK(contains(logged(core::LogKind::Agent), "Looking at the project."));
+    CHECK(contains(logged(core::LogKind::Tool), "read_file: C:\\project\\README.md"));
+    CHECK(contains(logged(core::LogKind::Raw), R"("event":"init")"));
 
     // With permission, it works in the project and is told not to change files.
     retried([&] { fs::remove(calls); });
     core::writeTextFile(mode, "ready");
-    core::BenchmarkGenerator open(agy, project, true);
+    core::BenchmarkGenerator open(agy, project, true, "agy-deep");
     CHECK(open.start("x", {}, {}).benchmarks.size() == 2);
     log = core::readTextFile(calls);
+    CHECK(contains(log, "[--model] [agy-deep]"));
     CHECK(contains(log, "\"toolPermission\":\"request-review\""));
     CHECK(contains(log, "\"deny\":[\"command(*)\",\"mcp(*)\"]"));
     CHECK(contains(log, "You cannot edit or create any files"));

@@ -73,8 +73,9 @@ Proposal parse(const std::string &text)
 
 } // namespace
 
-BenchmarkGenerator::BenchmarkGenerator(Agent &agent, std::filesystem::path folder, bool allowReading)
-    : m_agent(agent), m_folder(std::move(folder)), m_allowReading(allowReading)
+BenchmarkGenerator::BenchmarkGenerator(Agent &agent, std::filesystem::path folder, bool allowReading,
+                                       std::string model)
+    : m_agent(agent), m_folder(std::move(folder)), m_allowReading(allowReading), m_model(std::move(model))
 {
 }
 
@@ -121,7 +122,7 @@ Proposal BenchmarkGenerator::revise(const std::string &feedback, const std::vect
 
 Proposal BenchmarkGenerator::ask(const std::string &prompt, std::stop_token stop)
 {
-    const AgentReply reply = m_agent.ask({prompt, kSchema, m_conversation, m_folder, m_allowReading}, stop);
+    const AgentReply reply = m_agent.ask({prompt, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
     Proposal proposal = parse(reply.json);
     m_conversation = reply.conversation;
     if (!proposal.questions.empty())

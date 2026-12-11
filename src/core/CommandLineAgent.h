@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Agent.h"
 #include "core/Process.h"
 
 #include <filesystem>
@@ -36,5 +37,18 @@ std::filesystem::path emptyFolder();
 std::string readable(const std::string &bytes);
 // The best description of a failed run.
 std::string failureText(const ProcessResult &result);
+
+// Runs the program like runProcess, and writes each line it prints to the log
+// as it comes, if there is a log. Each line of standard output also goes to
+// onOutputLine, if given, from another thread.
+ProcessResult runReported(AgentLog *log, const std::filesystem::path &program,
+                          const std::vector<std::wstring> &arguments, ProcessOptions options, std::stop_token stop,
+                          std::function<void(const std::string &line)> onOutputLine = {});
+
+// The log's first line about a request: who works where, with which model.
+std::string startText(const std::string &agent, const AgentRequest &request, const std::filesystem::path &folder);
+
+// "1 minute 5 seconds" style, for the log.
+std::string duration(std::chrono::steady_clock::duration time);
 
 } // namespace core::cli

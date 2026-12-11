@@ -10,6 +10,7 @@ add_link_options(-static)
 
 # Project data and file handling. Must not depend on the UI library.
 add_library(dashboard_core STATIC
+    src/core/AgentLog.cpp
     src/core/Antigravity.cpp
     src/core/BenchmarkGenerator.cpp
     src/core/Benchmarks.cpp
@@ -18,6 +19,7 @@ add_library(dashboard_core STATIC
     src/core/Process.cpp
     src/core/Project.cpp
     src/core/Session.cpp
+    src/core/Settings.cpp
     src/core/TextFile.cpp)
 target_include_directories(dashboard_core PUBLIC src)
 target_include_directories(dashboard_core SYSTEM PRIVATE third_party)

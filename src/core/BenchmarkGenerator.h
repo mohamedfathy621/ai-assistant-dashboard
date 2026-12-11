@@ -25,7 +25,8 @@ struct Answer {
 // Works with any agent. If a step throws, it can be tried again.
 class BenchmarkGenerator {
 public:
-    BenchmarkGenerator(Agent &agent, std::filesystem::path folder, bool allowReading);
+    // model: a model id, or empty for the agent's own default.
+    BenchmarkGenerator(Agent &agent, std::filesystem::path folder, bool allowReading, std::string model = {});
 
     Proposal start(const std::string &instructions, const std::vector<Benchmark> &existing, std::stop_token stop);
     Proposal answer(const std::vector<Answer> &answers, std::stop_token stop);
@@ -38,6 +39,7 @@ private:
     Agent &m_agent;
     std::filesystem::path m_folder;
     bool m_allowReading;
+    std::string m_model;
     std::string m_conversation;
     int m_questionRounds = 0;
 };

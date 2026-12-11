@@ -88,6 +88,7 @@ public:
     }
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
     void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
+    std::vector<core::AgentModel> models(std::stop_token) override { return {{"m1", "Model One"}}; }
     core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
     {
         requests.push_back(request);

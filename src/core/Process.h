@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -17,6 +18,10 @@ struct ProcessOptions {
     // Run in a console window of its own, for programs the user talks to
     // directly. Nothing is sent or captured.
     bool ownConsole = false;
+    // Receives each line of output as it arrives, without the line ending;
+    // error is true for the error stream. Called from other threads, possibly
+    // two at once. The whole output is still returned at the end.
+    std::function<void(const std::string &line, bool error)> onLine;
 };
 
 struct ProcessResult {
