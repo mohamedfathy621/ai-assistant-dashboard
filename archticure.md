@@ -48,6 +48,14 @@ success metrics for this version is
 
 4- can use only one of them for now
 
+V-1.0.2
+
+1- the user should be able to choose which model the agent should use for each of antigravity and claude code
+
+2- there should be an option to show terminal logs or the output of the agents when they work and it should be in the left of the app screen and should be collabsable
+
+3- for now the user is not able to send prompts directly to the agent in the log screen
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
