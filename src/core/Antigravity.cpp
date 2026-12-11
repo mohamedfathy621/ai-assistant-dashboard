@@ -1,0 +1,253 @@
+#include "core/Antigravity.h"
+
+#include "core/Process.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <optional>
+#include <sstream>
+
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+namespace core {
+namespace {
+
+// With these set, Antigravity would bill an API key or a Google Cloud project
+// instead of the user's own plan.
+const std::vector<std::wstring> kApiKeyVariables = {L"GEMINI_API_KEY", L"GOOGLE_API_KEY", L"AGY_ADC_AUTH"};
+
+// Settings for this run only; the user's own settings file is not changed.
+// "Default" agent mode asks before changing files, and a run without a window
+// refuses whatever it would ask about. The deny rules win over any commands the
+// user has allowed for their own work. Without permission to read, "strict"
+// refuses reading too.
+const char *const kReadingSettings =
+    R"json({"agentMode":"","toolPermission":"request-review","permissions":{"deny":["command(*)","mcp(*)"]}})json";
+const char *const kClosedSettings =
+    R"json({"agentMode":"","toolPermission":"strict","permissions":{"deny":["command(*)","mcp(*)"]}})json";
+
+using VersionNumber = std::array<int, 3>;
+// The first with "agy login --status" and "agy logout".
+constexpr VersionNumber kMinimumVersion = {1, 5, 28};
+
+std::string toString(const VersionNumber &version)
+{
+    return std::to_string(version[0]) + "." + std::to_string(version[1]) + "." + std::to_string(version[2]);
+}
+
+fs::path findAgy()
+{
+    // The official installer's location first: a running app does not see the
+    // PATH change that the installer makes.
+    const fs::path local = cli::variable(L"LOCALAPPDATA");
+    if (!local.empty() && cli::isFile(local / "agy" / "bin" / "agy.exe"))
+        return local / "agy" / "bin" / "agy.exe";
+    return cli::findOnPath({"agy.exe"});
+}
+
+// The first "a.b.c" in the text, or nothing.
+std::optional<VersionNumber> versionIn(const std::string &text)
+{
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (!std::isdigit(static_cast<unsigned char>(text[i])) ||
+            (i > 0 && std::isdigit(static_cast<unsigned char>(text[i - 1]))))
+            continue;
+        std::istringstream in(text.substr(i));
+        VersionNumber version{};
+        char dot1 = 0, dot2 = 0;
+        if (in >> version[0] >> dot1 >> version[1] >> dot2 >> version[2] && dot1 == '.' && dot2 == '.')
+            return version;
+    }
+    return std::nullopt;
+}
+
+std::string textField(const Json &json, const char *name)
+{
+    const auto field = json.find(name);
+    return field != json.end() && field->is_string() ? field->get<std::string>() : std::string();
+}
+
+bool mentions(std::string text, std::initializer_list<const char *> words)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+    return std::any_of(words.begin(), words.end(), [&](const char *word) { return text.find(word) != std::string::npos; });
+}
+
+// The last "result" event of a stream-json run, or null.
+Json resultOf(const std::string &output)
+{
+    Json result;
+    std::istringstream lines(output);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const Json event = Json::parse(line, nullptr, false);
+        if (event.is_object() && textField(event, "event") == "result" && event.contains("result") &&
+            event["result"].is_object())
+            result = event["result"];
+    }
+    return result;
+}
+
+// Antigravity reports problems such as no sign-in, no internet or a used-up plan
+// in the result's error.
+[[noreturn]] void throwReported(const Json &result, const ProcessResult &run)
+{
+    std::string message = cli::readable(textField(result, "error"));
+    if (message.empty())
+        message = cli::failureText(run);
+    if (mentions(message, {"sign in", "signed in", "log in", "login", "unauthenticated", "authentication",
+                           "credential"}))
+        throw AgentError("Google Antigravity is not signed in, or the sign-in has expired.");
+    throw AgentError("Google Antigravity says: " + message);
+}
+
+} // namespace
+
+Antigravity::Antigravity()
+    : Antigravity(cli::powerShellInstaller(findAgy, L"https://antigravity.google/cli/install.ps1"))
+{
+}
+
+Antigravity::Antigravity(Setup setup) : m_setup(std::move(setup)) {}
+
+std::string Antigravity::installNotice() const
+{
+    return "This downloads Antigravity CLI from Google (antigravity.google) and installs it for your Windows user. "
+           "It is a separate program with its own terms, and needs a Google account.";
+}
+
+std::string Antigravity::signInNotice() const
+{
+    return "Google Antigravity will open its own window and your browser. Sign in there with your Google account. "
+           "This app does not see your login details.";
+}
+
+std::string Antigravity::readingNotice() const
+{
+    return "Only if needed. What it reads is sent to Google. It is told not to change files, and cannot run commands. "
+           "Antigravity hooks that the project itself sets up do run.";
+}
+
+fs::path Antigravity::requireProgram() const
+{
+    const fs::path program = m_setup.find();
+    if (program.empty())
+        throw AgentError("Google Antigravity is not installed.");
+    return program;
+}
+
+AgentStatus Antigravity::status(std::stop_token stop)
+{
+    const fs::path program = m_setup.find();
+    if (program.empty())
+        return {AgentState::NotInstalled, ""};
+
+    ProcessOptions options;
+    options.removedVariables = kApiKeyVariables;
+    options.timeout = std::chrono::seconds(30);
+    try {
+        const ProcessResult version = runProcess(program, {L"--version"}, options, stop);
+        const auto number = versionIn(version.output);
+        if (version.exitCode != 0 || !number)
+            return {AgentState::Problem, cli::failureText(version)};
+        if (*number < kMinimumVersion)
+            return {AgentState::Outdated, "Version " + toString(*number) + " is installed. This app needs " +
+                                              toString(kMinimumVersion) + " or newer."};
+
+        const ProcessResult login = runProcess(program, {L"login", L"--status"}, options, stop);
+        if (login.exitCode == 0)
+            return {AgentState::Ready, ""};
+        if (login.exitCode == 1)
+            return {AgentState::SignedOut, ""};
+        return {AgentState::Problem, cli::failureText(login)};
+    } catch (const Cancelled &) {
+        throw;
+    } catch (const std::runtime_error &error) {
+        return {AgentState::Problem, error.what()};
+    }
+}
+
+void Antigravity::install(std::stop_token stop)
+{
+    const ProcessResult result = runProcess(m_setup.installer, m_setup.installerArguments, {}, stop);
+    if (result.exitCode != 0)
+        throw AgentError("Google Antigravity was not installed. " + cli::failureText(result));
+    const AgentStatus now = status(stop);
+    if (now.state == AgentState::NotInstalled)
+        throw AgentError("The installer finished, but Google Antigravity was not found.");
+    if (now.state == AgentState::Outdated)
+        throw AgentError("The installer finished, but Google Antigravity is still too old. " + now.detail);
+}
+
+void Antigravity::signIn(std::stop_token stop)
+{
+    ProcessOptions options;
+    options.removedVariables = kApiKeyVariables;
+    options.ownConsole = true;
+    runProcess(requireProgram(), {L"login"}, options, stop);
+    const AgentStatus now = status(stop);
+    if (now.state != AgentState::Ready)
+        throw AgentError("The sign-in was not completed. " + now.detail);
+}
+
+void Antigravity::signOut(std::stop_token stop)
+{
+    ProcessOptions options;
+    options.removedVariables = kApiKeyVariables;
+    options.timeout = std::chrono::seconds(60);
+    const ProcessResult result = runProcess(requireProgram(), {L"logout"}, options, stop);
+    if (status(stop).state == AgentState::Ready)
+        throw AgentError("Google Antigravity is still signed in. " + cli::failureText(result));
+}
+
+AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
+{
+    const fs::path program = requireProgram();
+
+    // The prompt goes in as a message on standard input: instructions can be
+    // longer than a command line allows.
+    ProcessOptions options;
+    options.input = Json{{"event", "user"}, {"message", {{"content", request.prompt}}}}.dump() + "\n";
+    options.removedVariables = kApiKeyVariables;
+    // Without permission, start outside the project, so that nothing about it is
+    // picked up.
+    options.folder = request.allowReading ? request.folder : cli::emptyFolder();
+
+    const auto wide = [](const std::string &ascii) { return std::wstring(ascii.begin(), ascii.end()); };
+    std::vector<std::wstring> arguments = {
+        L"--input-format", L"stream-json", L"--output-format", L"stream-json", L"--disable-slash-commands",
+        L"--settings", wide(request.allowReading ? kReadingSettings : kClosedSettings),
+        L"--json-schema", wide(request.schema)}; // plain ASCII
+    if (!request.conversation.empty()) {
+        arguments.push_back(L"--conversation");
+        arguments.push_back(wide(request.conversation));
+    }
+
+    const ProcessResult run = runProcess(program, arguments, options, stop);
+    const Json result = resultOf(run.output);
+    if (!result.is_object()) {
+        if (mentions(run.error, {"flag provided but not defined", "unknown flag"}))
+            throw AgentError("This version of Google Antigravity is too old. Run \"agy update\" in a terminal and "
+                             "try again.");
+        throw AgentError("Google Antigravity did not answer. " + cli::failureText(run));
+    }
+    if (textField(result, "status") != "SUCCESS")
+        throwReported(result, run);
+
+    const auto output = result.find("structured_output");
+    const std::string conversation = textField(result, "conversation_id");
+    if (output == result.end() || !output->is_object() || conversation.empty()) {
+        const auto denied = result.find("denied_actions");
+        if (denied != result.end() && denied->is_array() && !denied->empty())
+            throw AgentError("Google Antigravity tried to do something it is not allowed to (" +
+                             textField(denied->front(), "action") + "), and stopped. Please try again.");
+        throw AgentError("Google Antigravity's answer could not be used. Please try again.");
+    }
+    return {output->dump(), conversation};
+}
+
+} // namespace core

@@ -85,7 +85,8 @@ Proposal BenchmarkGenerator::start(const std::string &instructions, const std::v
     m_questionRounds = 0;
     std::string prompt = kTask;
     prompt += m_allowReading ? "- You may read the project's files in the current folder, but only if you need them to "
-                               "write better benchmarks.\n"
+                               "write better benchmarks. You cannot edit or create any files: only reply with the "
+                               "benchmarks.\n"
                              : "- You cannot see the project's files. Work from the instructions alone.\n";
     prompt += "\nExisting benchmarks:\n" + listOf(existing);
     prompt += "\n\n<instructions>\n" + instructions + "\n</instructions>\n";

@@ -1,0 +1,177 @@
+// Stands in for agy.exe (Google Antigravity) in the tests, so that they need no
+// agent or account. "mode.txt" next to the program selects what it does. Every
+// prompt is recorded in "calls.txt" next to it.
+
+#include <nlohmann/json.hpp>
+
+#include <windows.h>
+
+#include <fcntl.h>
+#include <io.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+namespace {
+
+std::string utf8(const std::wstring &text)
+{
+    const std::u8string result = fs::path(text).u8string();
+    return {result.begin(), result.end()};
+}
+
+std::string readFile(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// Antivirus programs briefly lock files that were just written, so a write that
+// fails is tried again for a while.
+void setMode(const fs::path &folder, const char *mode)
+{
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::ofstream out(folder / "mode.txt", std::ios::binary | std::ios::trunc);
+        if (out << mode && (out.close(), !out.fail()))
+            return;
+        Sleep(50);
+    }
+    std::cerr << "mode.txt could not be written";
+}
+
+// A stream-json run: the start event, then the result.
+void printResult(const Json &result)
+{
+    std::cout << R"({"event":"init","conversation_id":"conversation-1","init":{"cwd":"x","tools":[]}})" << "\n";
+    std::cout << Json{{"event", "result"}, {"result", result}}.dump() << "\n";
+}
+
+Json success(const std::string &output)
+{
+    return {{"conversation_id", "conversation-1"},
+            {"status", "SUCCESS"},
+            {"response", output},
+            {"structured_output", Json::parse(output)}};
+}
+
+Json failure(const std::string &error)
+{
+    return {{"conversation_id", "conversation-1"}, {"status", "ERROR"}, {"error", error}, {"finished_reason", "error"}};
+}
+
+int answerPrompt(const std::string &mode, const std::string &prompt)
+{
+    if (mode == "expired") {
+        printResult(failure("Authentication required. Please sign in again."));
+        std::cerr << R"(AGY_ERROR: {"status":"UNAUTHENTICATED"})" << "\n";
+        return 3;
+    }
+    if (mode == "quota") {
+        printResult(failure("You have used up your quota. It resets 3pm."));
+        return 3;
+    }
+    if (mode == "garbage") {
+        std::cout << "Hello!";
+        return 0;
+    }
+    if (mode == "unstructured") {
+        printResult({{"conversation_id", "conversation-1"}, {"status", "SUCCESS"}, {"response", "I cannot do that"}});
+        return 0;
+    }
+    if (mode == "denied") {
+        printResult({{"conversation_id", "conversation-1"},
+                     {"status", "SUCCESS"},
+                     {"response", ""},
+                     {"denied_actions", {{{"action", "write_file"}, {"display_name", "Edit"}}}}});
+        return 0;
+    }
+    if (mode == "slow")
+        Sleep(60000);
+
+    if (prompt.find("<feedback>") != std::string::npos)
+        printResult(success(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metric":"As you asked"}]})"));
+    else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
+        printResult(success(R"({"questions":["Who will use the app?","Which languages should it support?"],"benchmarks":[]})"));
+    else
+        printResult(success(R"({"questions":[],"benchmarks":[)"
+                            R"({"title":"Users can sign in","metric":"A new user signs in within one minute"},)"
+                            R"({"title":"صفحة المنتجات","metric":"Shows every product"}]})"));
+    return 0;
+}
+
+} // namespace
+
+int wmain(int argc, wchar_t **argv)
+{
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    const std::vector<std::wstring> arguments(argv + 1, argv + argc);
+    const std::wstring command = arguments.empty() ? L"" : arguments[0];
+
+    wchar_t self[MAX_PATH] = L"";
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const fs::path folder = fs::path(self).parent_path();
+
+    // Stands in for the installer: install <target>, or fail without one. It
+    // always installs the latest version.
+    if (command == L"install") {
+        if (arguments.size() < 2) {
+            std::cerr << "Download failed";
+            return 1;
+        }
+        Sleep(300);
+        fs::create_directories(fs::path(arguments[1]).parent_path());
+        fs::copy_file(self, arguments[1], fs::copy_options::overwrite_existing);
+        std::ofstream(fs::path(arguments[1]).parent_path() / "mode.txt") << "signed-out";
+        return 0;
+    }
+
+    const std::string mode = readFile(folder / "mode.txt");
+    // The API key variables must never reach it.
+    const bool apiKey = GetEnvironmentVariableW(L"GEMINI_API_KEY", nullptr, 0) != 0;
+
+    if (command == L"--version") {
+        std::cout << (mode == "old" ? "1.1.13" : mode == "no-version" ? "unknown" : "1.5.28") << "\n";
+        return 0;
+    }
+    if (command == L"login" && arguments.size() > 1 && arguments[1] == L"--status") {
+        if (mode == "broken") {
+            std::cerr << "Something is wrong";
+            return 3;
+        }
+        const bool out = mode == "signed-out" || mode == "refuse-login" || apiKey;
+        std::cout << (out ? "Not signed in." : "Signed in (Google OAuth).") << "\n";
+        return out ? 1 : 0;
+    }
+    if (command == L"login") {
+        if (mode != "refuse-login")
+            setMode(folder, "ready");
+        return 0;
+    }
+    if (command == L"logout") {
+        if (mode != "stuck")
+            setMode(folder, "signed-out");
+        return 0;
+    }
+
+    // A conversation turn: one message on standard input.
+    const std::string input{std::istreambuf_iterator<char>(std::cin), {}};
+    const Json message = Json::parse(input, nullptr, false);
+    const std::string prompt = message.is_object() && message.contains("message")
+                                   ? message["message"].value("content", std::string())
+                                   : "(not a message: " + input + ")";
+    std::ofstream calls(folder / "calls.txt", std::ios::binary | std::ios::app);
+    calls << "folder: " << utf8(fs::current_path().wstring()) << "\narguments:";
+    for (const std::wstring &argument : arguments)
+        calls << " [" << utf8(argument) << "]";
+    calls << "\napi key: " << (apiKey ? "yes" : "no") << "\nprompt: " << prompt << "\n====\n";
+    calls.close();
+    return answerPrompt(mode, prompt);
+}

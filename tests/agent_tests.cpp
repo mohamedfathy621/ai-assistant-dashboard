@@ -1,4 +1,5 @@
 #include "check.h"
+#include "core/Antigravity.h"
 #include "core/BenchmarkGenerator.h"
 #include "core/ClaudeCode.h"
 #include "core/Process.h"
@@ -95,9 +96,64 @@ void testSetup(const fs::path &fake, const fs::path &dir)
     claude.signIn({});
     CHECK(claude.status({}).state == AgentState::Ready);
 
+    core::writeTextFile(program.parent_path() / "mode.txt", "stuck");
+    CHECK(contains(errorOf([&] { claude.signOut({}); }), "still signed in"));
+    core::writeTextFile(program.parent_path() / "mode.txt", "ready");
+    claude.signOut({});
+    CHECK(claude.status({}).state == AgentState::SignedOut);
+
     core::writeTextFile(program.parent_path() / "mode.txt", "broken");
     CHECK(claude.status({}).state == AgentState::Problem);
     CHECK(contains(claude.status({}).detail, "Something is wrong"));
+}
+
+void testAntigravitySetup(const fs::path &fake, const fs::path &dir)
+{
+    const fs::path program = dir / "agy installed here" / "agy.exe";
+    const fs::path mode = program.parent_path() / "mode.txt";
+    const auto find = [program] { return fs::exists(program) ? program : fs::path(); };
+
+    core::Antigravity failing({find, fake, {L"install"}});
+    CHECK(failing.status({}).state == AgentState::NotInstalled);
+    CHECK(contains(errorOf([&] { failing.install({}); }), "Download failed"));
+    CHECK(contains(errorOf([&] { failing.ask({}, {}); }), "not installed"));
+    CHECK(contains(errorOf([&] { failing.signOut({}); }), "not installed"));
+
+    core::Antigravity agy({find, fake, {L"install", program.wstring()}});
+    agy.install({});
+    CHECK(agy.status({}).state == AgentState::SignedOut);
+    core::writeTextFile(mode, "refuse-login");
+    CHECK(contains(errorOf([&] { agy.signIn({}); }), "not completed"));
+    core::writeTextFile(mode, "signed-out");
+    agy.signIn({});
+    CHECK(agy.status({}).state == AgentState::Ready);
+
+    // Signing out.
+    core::writeTextFile(mode, "stuck");
+    CHECK(contains(errorOf([&] { agy.signOut({}); }), "still signed in"));
+    core::writeTextFile(mode, "ready");
+    agy.signOut({});
+    CHECK(agy.status({}).state == AgentState::SignedOut);
+
+    // A version without the sign-in commands is updated by installing again.
+    core::writeTextFile(mode, "old");
+    const auto old = agy.status({});
+    CHECK(old.state == AgentState::Outdated);
+    CHECK(contains(old.detail, "1.1.13") && contains(old.detail, "1.5.28"));
+    agy.install({});
+    CHECK(agy.status({}).state == AgentState::SignedOut);
+
+    core::writeTextFile(mode, "broken");
+    CHECK(agy.status({}).state == AgentState::Problem);
+    CHECK(contains(agy.status({}).detail, "Something is wrong"));
+    core::writeTextFile(mode, "no-version");
+    CHECK(agy.status({}).state == AgentState::Problem);
+
+    // An API key would be billed instead of the user's plan, so it is hidden.
+    core::writeTextFile(mode, "ready");
+    SetEnvironmentVariableW(L"GEMINI_API_KEY", L"key");
+    CHECK(agy.status({}).state == AgentState::Ready);
+    SetEnvironmentVariableW(L"GEMINI_API_KEY", nullptr);
 }
 
 void testGenerating(const fs::path &fake, const fs::path &dir)
@@ -149,6 +205,65 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(cancels([&](std::stop_token stop) { open.start("x", {}, stop); }));
 }
 
+void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
+{
+    const fs::path mode = fake.parent_path() / "mode.txt";
+    const fs::path calls = fake.parent_path() / "calls.txt";
+    const fs::path project = dir / L"agy \x0645 project";
+    fs::create_directories(project);
+    core::Antigravity agy({[fake] { return fake; }, fake, {}});
+    SetEnvironmentVariableW(L"GEMINI_API_KEY", L"key");
+
+    // Questions, answers, then feedback, all in one conversation.
+    core::writeTextFile(mode, "questions");
+    core::BenchmarkGenerator closed(agy, project, false);
+    auto proposal = closed.start("Build \"a shop\" \xD9\x85", {{"Existing one", "m"}}, {});
+    CHECK(proposal.questions.size() == 2 && proposal.benchmarks.empty());
+    proposal = closed.answer({{"Who will use the app?", "Students"}, {"Which languages?", " "}}, {});
+    CHECK(proposal.questions.empty() && proposal.benchmarks.size() == 2);
+    CHECK(proposal.benchmarks.at(1).title == "\xD8\xB5\xD9\x81\xD8\xAD\xD8\xA9 \xD8\xA7\xD9\x84\xD9\x85\xD9\x86\xD8\xAA\xD8\xAC\xD8\xA7\xD8\xAA");
+    proposal = closed.revise("Split it", {proposal.benchmarks.at(0)}, {});
+    CHECK(proposal.benchmarks.at(0).title == "Revised benchmark");
+
+    std::string log = core::readTextFile(calls);
+    CHECK(contains(log, "Build \"a shop\" \xD9\x85") && contains(log, "Existing one"));
+    CHECK(contains(log, "Answer: Students") && contains(log, "you decide"));
+    CHECK(contains(log, "Split it") && contains(log, "Users can sign in"));
+    CHECK(contains(log, "[--conversation] [conversation-1]"));
+    CHECK(contains(log, "[--input-format] [stream-json] [--output-format] [stream-json] [--disable-slash-commands]"));
+    CHECK(contains(log, "api key: no") && !contains(log, "api key: yes"));
+    // Without permission, it may not even read, and does not see the folder.
+    CHECK(contains(log, "\"toolPermission\":\"strict\"") && !contains(log, "request-review"));
+    CHECK(contains(log, "\"deny\":[\"command(*)\",\"mcp(*)\"]"));
+    CHECK(!contains(log, "agy "));
+    CHECK(!contains(log, "--mode") && !contains(log, "--dangerously"));
+
+    // With permission, it works in the project and is told not to change files.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    core::BenchmarkGenerator open(agy, project, true);
+    CHECK(open.start("x", {}, {}).benchmarks.size() == 2);
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "\"toolPermission\":\"request-review\""));
+    CHECK(contains(log, "\"deny\":[\"command(*)\",\"mcp(*)\"]"));
+    CHECK(contains(log, "You cannot edit or create any files"));
+    const std::u8string name = project.filename().u8string();
+    CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
+    CHECK(fs::is_empty(project));
+    SetEnvironmentVariableW(L"GEMINI_API_KEY", nullptr);
+
+    const std::pair<const char *, const char *> problems[] = {
+        {"expired", "not signed in"},      {"quota", "resets 3pm"},
+        {"garbage", "did not answer. Hello!"}, {"unstructured", "could not be used"},
+        {"denied", "not allowed to (write_file)"}};
+    for (const auto &[name, message] : problems) {
+        core::writeTextFile(mode, name);
+        CHECK(contains(errorOf([&] { open.start("x", {}, {}); }), message));
+    }
+    core::writeTextFile(mode, "slow");
+    CHECK(cancels([&](std::stop_token stop) { open.start("x", {}, stop); }));
+}
+
 } // namespace
 
 int wmain(int, wchar_t **argv)
@@ -160,6 +275,12 @@ int wmain(int, wchar_t **argv)
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);
+
+    fs::create_directories(dir / "fake-agy");
+    const fs::path agy = dir / "fake-agy" / "agy.exe";
+    fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "agy.exe", agy);
+    testAntigravitySetup(agy, dir);
+    testAntigravityGenerating(agy, dir);
     std::error_code ec;
     fs::remove_all(dir, ec);
     std::cout << (g_failures ? "FAILED\n" : "All agent tests passed\n");

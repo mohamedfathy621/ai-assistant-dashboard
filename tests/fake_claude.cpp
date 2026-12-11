@@ -154,6 +154,11 @@ int wmain(int argc, wchar_t **argv)
             setMode(folder, "ready");
         return 0;
     }
+    if (command == L"auth" && arguments.at(1) == L"logout") {
+        if (mode != "stuck")
+            setMode(folder, "signed-out");
+        return 0;
+    }
     if (command == L"auth") {
         if (mode == "broken") {
             std::cerr << "Something is wrong";

@@ -10,9 +10,11 @@ add_link_options(-static)
 
 # Project data and file handling. Must not depend on the UI library.
 add_library(dashboard_core STATIC
+    src/core/Antigravity.cpp
     src/core/BenchmarkGenerator.cpp
     src/core/Benchmarks.cpp
     src/core/ClaudeCode.cpp
+    src/core/CommandLineAgent.cpp
     src/core/Process.cpp
     src/core/Project.cpp
     src/core/Session.cpp
@@ -44,15 +46,20 @@ add_executable(core_tests tests/core_tests.cpp)
 target_link_libraries(core_tests PRIVATE dashboard_core)
 add_test(NAME core COMMAND core_tests)
 
-# Stands in for the real agent, so the tests need no account or installation.
+# Stand in for the real agents, so the tests need no account or installation.
 add_executable(fake_claude tests/fake_claude.cpp)
 target_link_options(fake_claude PRIVATE -municode)
 set_target_properties(fake_claude PROPERTIES OUTPUT_NAME claude RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fake)
 
+add_executable(fake_agy tests/fake_agy.cpp)
+target_include_directories(fake_agy SYSTEM PRIVATE third_party)
+target_link_options(fake_agy PRIVATE -municode)
+set_target_properties(fake_agy PROPERTIES OUTPUT_NAME agy RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/fake)
+
 add_executable(agent_tests tests/agent_tests.cpp)
 target_link_libraries(agent_tests PRIVATE dashboard_core)
 target_link_options(agent_tests PRIVATE -municode)
-add_dependencies(agent_tests fake_claude)
+add_dependencies(agent_tests fake_claude fake_agy)
 add_test(NAME agent COMMAND agent_tests)
 set_tests_properties(agent PROPERTIES TIMEOUT 120)
 

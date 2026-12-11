@@ -66,14 +66,18 @@ private:
 class TestAgent : public core::Agent
 {
 public:
+    explicit TestAgent(std::string name) : m_name(std::move(name)) {}
+
     core::AgentState state = core::AgentState::NotInstalled;
     std::deque<std::string> replies; // JSON, or "!message" for an error
     std::vector<core::AgentRequest> requests;
     bool failInstall = false;
 
-    std::string name() const override { return "Test Agent"; }
+    std::string id() const override { return m_name + "-id"; }
+    std::string name() const override { return m_name; }
     std::string installNotice() const override { return "install notice"; }
     std::string signInNotice() const override { return "sign-in notice"; }
+    std::string readingNotice() const override { return m_name + " reading notice"; }
     core::AgentStatus status(std::stop_token) override { return {state, "detail"}; }
     void install(std::stop_token) override
     {
@@ -82,6 +86,7 @@ public:
         state = core::AgentState::SignedOut;
     }
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
+    void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
     core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
     {
         requests.push_back(request);
@@ -93,9 +98,12 @@ public:
             throw core::AgentError(reply.substr(1));
         return {reply, "conversation"};
     }
+
+private:
+    std::string m_name;
 };
 
-TestAgent g_agent;
+TestAgent g_agent("Test Agent");
 
 void testTabsAndSession(const fs::path &dir)
 {
