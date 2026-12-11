@@ -70,6 +70,32 @@ V-1.0.4
 
 3- there should be a display of the current plan usage shown in the agent log that is always displayed when agent log is shown and is two bars right above the agent log screen
 
+V-1.0.5
+
+1- plans should have a scope of operations , meaning you can generate plans for specific bench marks and the deafult should be all of them
+
+2- plans should be related to a specific version meaning each version should have it's own plans
+
+3- there should be a plan tab next to open folders and agent logs that shows the plans generated and saved for this project
+
+4- there should be an option to view plan details where it shows related bench marks
+
+5- there should be automatic detection if one of the plans related bench mark is missing or have been editied by version matching or id matching of each benchmark no agent needed
+
+6- in the plan tab a user can choose a plan to generate benchmarks
+
+7- for each plan there should be an option to write specific test files related to the said plan that can be written by the agent if they don't exist and if they can be run to update which bench marks are met and update the realted benchmarks in the benchmark section
+
+v-1.0.6
+
+2- the user should be able to choose a plan for the agent to implement
+
+3- implementing a plan gives the agent permission to read the project files he needs and starts working on the said plan
+
+4- before implementing a plan the agent should consider the bench marks and determine two things , if the plan actually corrsobonds to the bench marks and an optional choice to read the project files and determine which bench marks are already done if all things is in order the agent should start implementing the bench marks
+
+5- during implementation the agent should mark it's bench mark it finished as done when it meets all the success metrics
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
