@@ -56,6 +56,13 @@ V-1.0.2
 
 3- for now the user is not able to send prompts directly to the agent in the log screen
 
+V-1.0.3
+1- the benchmarks are should have an option called generate plan that can generate a plan of action that the agent will use to implemenent the benchmarks
+
+2- instead of sucess metrics be a column in the benchmarks table it should be a collabsable list that shows beneth every bench mark and the benchmark cannot be marked as done until each of success metrics is marked as done or met what ever you choose
+
+3- the plan generated can be saved in the project folder as a markdown file
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
