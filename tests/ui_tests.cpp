@@ -11,6 +11,7 @@
 #include "ui/LogPanel.h"
 #include "ui/MainFrame.h"
 #include "ui/ProjectPage.h"
+#include "ui/UsagePanel.h"
 #include "ui/WorkDialog.h"
 
 #include <wx/app.h>
@@ -84,7 +85,9 @@ public:
     std::vector<core::AgentRequest> requests;
     std::vector<core::AgentModel> modelList = {{"m1", "Model One"}, {"m2", "Model Two"}};
     bool failInstall = false;
-    std::vector<core::UsageLimit> usageList = {{"Weekly", 0.5, {}}};
+    std::vector<core::UsageLimit> usageList = {{"Weekly", 0.5, {}}}; // changed only between checks
+    std::string usageError;
+    std::atomic<int> usageCalls = 0;
     bool waitForStop = false;              // ask works until it is stopped
     std::atomic<bool> waiting = false;     // ask is waiting to be stopped
 
@@ -103,7 +106,13 @@ public:
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
     void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
     std::vector<core::AgentModel> models(std::stop_token) override { return modelList; }
-    std::vector<core::UsageLimit> usage(std::stop_token) override { return usageList; }
+    std::vector<core::UsageLimit> usage(std::stop_token) override
+    {
+        ++usageCalls;
+        if (!usageError.empty())
+            throw core::AgentError(usageError);
+        return usageList;
+    }
     core::AgentReply ask(const core::AgentRequest &request, std::stop_token stop) override
     {
         requests.push_back(request);
@@ -1038,6 +1047,89 @@ void testStopping(const fs::path &dir)
     g_agent.state = core::AgentState::NotInstalled;
 }
 
+void testUsage(const fs::path &dir)
+{
+    using namespace std::chrono;
+    DialogAnswers dialogs;
+    g_agent.state = core::AgentState::Ready;
+    g_other.state = core::AgentState::Ready;
+    g_agent.usageList = {{"5-hour session", 0.07, system_clock::now() + hours(30)}, {"Weekly", 0.8, {}}};
+    g_other.usageList = {{"Other weekly", 0.95, {}}};
+    auto *frame = newFrame(dir / "usage-session.txt");
+    frame->Show();
+    frame->ShowLog(true);
+    frame->GetAgentBar()->SelectAgent(0);
+    auto *usage = frame->GetLogPanel()->GetUsagePanel();
+    using Level = UsagePanel::Level;
+    const auto checked = [&](int before) {
+        return waitFor([&] { return g_agent.usageCalls + g_other.usageCalls > before && !usage->IsChecking(); });
+    };
+
+    // Two bars, each with the share used and when it resets, coloured by how
+    // close it is to the limit.
+    CHECK(waitFor([&] { return usage->GetText(0).StartsWith("5-hour session"); }));
+    CHECK(usage->GetText(0).Contains("7% used") && usage->GetText(0).Contains("resets "));
+    CHECK(usage->GetValue(0) == 0.07 && usage->GetLevel(0) == Level::Normal);
+    CHECK(usage->GetText(1) == wxString::FromUTF8("Weekly \xC2\xB7 80% used"));
+    CHECK(usage->GetLevel(1) == Level::Warning);
+    CHECK(find<wxStaticText>(usage, "usage-label-0")->GetToolTipText().Contains("Weekly: 80% used"));
+    for (const core::LogEntry &entry : g_log.entries())
+        CHECK(entry.text.find("%") == std::string::npos); // checking is not logged
+
+    // The refresh button checks again.
+    int calls = g_agent.usageCalls;
+    g_agent.usageList = {{"Weekly", 0.9, {}}};
+    click(usage->GetRefreshButton());
+    CHECK(checked(calls + g_other.usageCalls));
+    CHECK(usage->GetText(0).StartsWith("Weekly") && usage->GetLevel(0) == Level::Critical);
+    CHECK(usage->GetText(1) == "No other limit reported" && usage->GetLevel(1) == Level::None);
+
+    // A problem is shown in place of the bars.
+    calls = g_agent.usageCalls;
+    g_agent.usageError = "no plan";
+    click(usage->GetRefreshButton());
+    CHECK(checked(calls + g_other.usageCalls));
+    CHECK(usage->GetText(0) == "Usage not available: no plan" && usage->GetLevel(0) == Level::None);
+    CHECK(find<wxStaticText>(usage, "usage-label-0")->GetToolTipText() == "no plan");
+    g_agent.usageError.clear();
+
+    // After the agent works, the usage is checked again.
+    calls = g_agent.usageCalls;
+    RunWithProgress(frame, "Work", "Working", [](std::stop_token) {});
+    CHECK(checked(calls + g_other.usageCalls));
+    CHECK(usage->GetText(0).StartsWith("Weekly"));
+
+    // Another agent shows its own usage, and none until it is ready.
+    calls = g_agent.usageCalls;
+    frame->GetAgentBar()->SelectAgent(1);
+    CHECK(waitFor([&] { return usage->GetText(0).StartsWith("Other weekly"); }));
+    CHECK(usage->GetLevel(0) == Level::Critical && g_agent.usageCalls == calls);
+    dialogs.Expect(wxID_YES);
+    CHECK(frame->GetAgentBar()->SignOut());
+    CHECK(usage->GetText(0) == "Usage shows when Other Agent is ready" && usage->GetLevel(0) == Level::None);
+    calls = g_other.usageCalls;
+    click(usage->GetRefreshButton());
+    wxTheApp->ProcessPendingEvents();
+    CHECK(g_other.usageCalls == calls && !usage->IsChecking());
+
+    // While the log is hidden, nothing is checked; it is when the log opens.
+    frame->GetAgentBar()->SelectAgent(0);
+    CHECK(waitFor([&] { return !usage->IsChecking() && usage->GetText(0).StartsWith("Weekly"); }));
+    frame->ShowLog(false);
+    calls = g_agent.usageCalls;
+    RunWithProgress(frame, "Work", "Working", [](std::stop_token) {});
+    wxTheApp->ProcessPendingEvents();
+    CHECK(g_agent.usageCalls == calls);
+    frame->ShowLog(true);
+    CHECK(checked(calls + g_other.usageCalls));
+
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+    g_agent.state = core::AgentState::NotInstalled;
+    g_other.state = core::AgentState::NotInstalled;
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -1070,6 +1162,7 @@ int main(int argc, char **argv)
     testModelsAndLog(dir);
     testPlans(dir);
     testStopping(dir);
+    testUsage(dir);
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

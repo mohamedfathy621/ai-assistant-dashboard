@@ -12,6 +12,7 @@
 class wxButton;
 class wxCheckBox;
 class wxTextCtrl;
+class UsagePanel;
 
 // Shows what the agents report while they work, as it happens: readable lines,
 // or the programs' raw output. It is only for reading: nothing can be sent to an
@@ -29,6 +30,8 @@ public:
     // While an agent works, Stop calls stop. Pass nullptr when it has ended.
     void SetStop(std::function<void()> stop);
     wxButton *GetStopButton() const { return m_stop; }
+    // The plan's usage, shown above the log.
+    UsagePanel *GetUsagePanel() const { return m_usage; }
     // Shows what was written since the last time. Happens by itself shortly
     // after each new entry.
     void Update();
@@ -46,4 +49,5 @@ private:
     wxButton *m_stop = nullptr;
     wxCheckBox *m_raw = nullptr;
     wxTextCtrl *m_text = nullptr;
+    UsagePanel *m_usage = nullptr;
 };

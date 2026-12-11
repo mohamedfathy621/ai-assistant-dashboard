@@ -92,6 +92,8 @@ void AgentBar::SelectAgent(std::size_t index)
     m_settings.change([&](core::Settings &settings) { settings.agent = GetAgent().id(); });
     UpdateModelList();
     Layout();
+    if (m_onChange)
+        m_onChange();
     CheckAgent();
 }
 
@@ -351,4 +353,6 @@ void AgentBar::SetStatus(const core::AgentStatus &status)
     GetParent()->Layout();
     if (status.state == AgentState::Ready)
         FetchModels(); // an agent may list its models only after signing in
+    if (m_onChange)
+        m_onChange();
 }

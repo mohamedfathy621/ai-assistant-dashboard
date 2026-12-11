@@ -1,5 +1,7 @@
 #include "ui/LogPanel.h"
 
+#include "ui/UsagePanel.h"
+
 #include <wx/datetime.h>
 #include <wx/wx.h>
 
@@ -22,6 +24,7 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
     auto *hide = new wxButton(this, wxID_ANY, wxString::FromUTF8("\xC2\xAB"), wxDefaultPosition, wxDefaultSize,
                               wxBU_EXACTFIT, wxDefaultValidator, "hide-log");
     hide->SetToolTip("Hide the agent log");
+    m_usage = new UsagePanel(this);
     m_text = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                             wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2 | wxTE_NOHIDESEL, wxDefaultValidator,
                             "log-text");
@@ -36,6 +39,7 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
+    sizer->Add(m_usage, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(6)));
     sizer->Add(m_text, wxSizerFlags(1).Expand());
     SetSizer(sizer);
 

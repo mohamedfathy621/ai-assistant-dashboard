@@ -4,6 +4,7 @@
 #include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
+#include "ui/UsagePanel.h"
 #include "ui/ProjectPage.h"
 
 #include <wx/aui/tabart.h>
@@ -50,6 +51,13 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_split->SetMinimumPaneSize(FromDIP(160));
     m_split->SetSashGravity(0); // the log keeps its width when the window grows
     m_logPanel = new LogPanel(m_split, log, [this] { ShowLog(false); });
+    // The usage shown is always that of the chosen agent.
+    const auto showUsageOf = [this] {
+        m_logPanel->GetUsagePanel()->SetAgent(&m_agentBar->GetAgent(),
+                                              m_agentBar->GetState() == core::AgentState::Ready);
+    };
+    m_agentBar->SetOnChange(showUsageOf);
+    showUsageOf();
     m_main = new wxPanel(m_split);
 
     m_welcome = new wxPanel(m_main);
@@ -98,7 +106,11 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     // set up the agent.
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent &event) {
         event.Skip();
-        if (!event.GetActive() || IsBeingDeleted() || IsWorkRunning())
+        if (!event.GetActive() || IsBeingDeleted())
+            return;
+        if (IsLogShown())
+            m_logPanel->GetUsagePanel()->ShowingAgain();
+        if (IsWorkRunning())
             return;
         m_agentBar->CheckAgent();
         if (GetCurrentPage())
@@ -151,6 +163,7 @@ void MainFrame::WorkEnded()
     m_logPanel->SetStop(nullptr);
     m_stopWork = nullptr;
     EnableAllButLog(true);
+    m_logPanel->GetUsagePanel()->CheckUsage(); // the work used some of the plan
     if (m_closeAfterWork) {
         m_closeAfterWork = false;
         CallAfter([this] { Close(); });
@@ -164,8 +177,10 @@ bool MainFrame::IsLogShown() const
 
 void MainFrame::ShowLog(bool show)
 {
-    if (show && !m_split->IsSplit())
+    if (show && !m_split->IsSplit()) {
         m_split->SplitVertically(m_logPanel, m_main, FromDIP(380));
+        m_logPanel->GetUsagePanel()->ShowingAgain();
+    }
     else if (!show && m_split->IsSplit())
         m_split->Unsplit(m_logPanel);
     m_logButton->SetValue(show);

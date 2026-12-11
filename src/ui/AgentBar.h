@@ -41,6 +41,8 @@ public:
     bool EnsureReady();
     // Asks first. Returns whether the agent was signed out.
     bool SignOut();
+    // Called when another agent is chosen or the chosen one's state changes.
+    void SetOnChange(std::function<void()> onChange) { m_onChange = std::move(onChange); }
     // Writes to the log, if there is one.
     void Report(core::LogKind kind, const std::string &text) const;
 
@@ -57,6 +59,7 @@ private:
     void OnModelChosen(int item);
 
     std::vector<core::Agent *> m_agents;
+    std::function<void()> m_onChange;
     core::SettingsFile &m_settings;
     std::size_t m_current = 0;
     core::AgentStatus m_status;
