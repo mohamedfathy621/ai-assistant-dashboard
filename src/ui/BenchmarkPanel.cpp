@@ -1,19 +1,48 @@
 #include "ui/BenchmarkPanel.h"
 
-#include <wx/dataview.h>
 #include <wx/wx.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 
 namespace {
 
-enum Column : unsigned { kTitle, kMetric, kFirstCheck };
+enum Column : unsigned { kTitle, kMet, kFirstCheck };
+constexpr unsigned kCheckWidth = 75;
 
 core::Check checkOf(unsigned column)
 {
     return static_cast<core::Check>(column - kFirstCheck);
+}
+
+// A row of the list: a benchmark, or one of its metrics.
+struct Place {
+    std::size_t row = 0;
+    std::optional<std::size_t> metric;
+};
+
+// Items carry their place: the benchmark's row in the upper bits, and the
+// metric's number plus one in the lower ones (zero for the benchmark itself).
+constexpr unsigned kMetricBits = 16;
+
+wxDataViewItem itemOf(std::size_t row, std::optional<std::size_t> metric)
+{
+    const std::uintptr_t id = ((row + 1) << kMetricBits) | (metric ? *metric + 1 : 0);
+    return wxDataViewItem(reinterpret_cast<void *>(id));
+}
+
+std::optional<Place> placeOf(const wxDataViewItem &item)
+{
+    if (!item.IsOk())
+        return std::nullopt;
+    const auto id = reinterpret_cast<std::uintptr_t>(item.GetID());
+    const std::size_t low = id & ((std::uintptr_t(1) << kMetricBits) - 1);
+    Place place{(id >> kMetricBits) - 1, std::nullopt};
+    if (low != 0)
+        place.metric = low - 1;
+    return place;
 }
 
 class BenchmarkDialog : public wxDialog
@@ -22,18 +51,24 @@ public:
     BenchmarkDialog(wxWindow *parent, const wxString &title, const core::Benchmark &benchmark)
         : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
     {
+        SetName("benchmark-dialog");
         m_title = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(benchmark.title));
-        m_metric = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(core::metricsText(benchmark.metrics)));
+        m_title->SetName("benchmark-title");
+        m_metrics = new wxTextCtrl(this, wxID_ANY, wxString::FromUTF8(core::metricsText(benchmark.metrics)),
+                                   wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE);
+        m_metrics->SetName("benchmark-metrics");
         m_title->SetMinSize(FromDIP(wxSize(420, -1)));
+        m_metrics->SetMinSize(FromDIP(wxSize(420, 110)));
 
         const auto label = wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
         const auto field = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
         auto *sizer = new wxBoxSizer(wxVERTICAL);
         sizer->Add(new wxStaticText(this, wxID_ANY, "Benchmark"), label);
         sizer->Add(m_title, field);
-        sizer->Add(new wxStaticText(this, wxID_ANY, "Success metric: how do you know it is met? (optional)"), label);
-        sizer->Add(m_metric, field);
-        sizer->AddStretchSpacer();
+        sizer->Add(new wxStaticText(this, wxID_ANY,
+                                    "Success metrics: how do you know it is met? One per line (optional)"),
+                   label);
+        sizer->Add(m_metrics, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(10)));
         sizer->Add(CreateButtonSizer(wxOK | wxCANCEL), wxSizerFlags().Right().Border(wxALL, FromDIP(10)));
         SetSizerAndFit(sizer);
         CentreOnParent();
@@ -42,10 +77,13 @@ public:
         Bind(wxEVT_UPDATE_UI, [this](wxUpdateUIEvent &event) { event.Enable(!Text(m_title).empty()); }, wxID_OK);
     }
 
+    // Metrics that stay the same keep whether they are met.
     void Apply(core::Benchmark &benchmark) const
     {
         benchmark.title = Text(m_title);
-        benchmark.metrics = core::metricsFromText(Text(m_metric), benchmark.metrics);
+        benchmark.metrics = core::metricsFromText(m_metrics->GetValue().utf8_string(), benchmark.metrics);
+        if (!benchmark.metricsMet())
+            benchmark.set(core::Check::Done, false);
     }
 
 private:
@@ -55,48 +93,107 @@ private:
     }
 
     wxTextCtrl *m_title;
-    wxTextCtrl *m_metric;
+    wxTextCtrl *m_metrics;
 };
 
 } // namespace
 
-class BenchmarkModel : public wxDataViewVirtualListModel
+// Benchmarks at the top level, each with its metrics underneath. Benchmarks
+// show the three checks, and metrics their Met box.
+class BenchmarkModel : public wxDataViewModel
 {
 public:
     explicit BenchmarkModel(BenchmarkPanel &panel) : m_panel(panel) {}
 
-    void GetValueByRow(wxVariant &value, unsigned row, unsigned column) const override
+    wxDataViewItem GetParent(const wxDataViewItem &item) const override
     {
-        const auto &rows = m_panel.GetTable().benchmarks;
-        const core::Benchmark benchmark = row < rows.size() ? rows[row] : core::Benchmark{};
-        if (column == kTitle)
-            value = wxString::FromUTF8(benchmark.title);
-        else if (column == kMetric)
-            value = wxString::FromUTF8(core::metricsText(benchmark.metrics));
-        else
-            value = benchmark.has(checkOf(column));
+        const auto place = placeOf(item);
+        return place && place->metric ? itemOf(place->row, std::nullopt) : wxDataViewItem();
     }
 
-    bool SetValueByRow(const wxVariant &value, unsigned row, unsigned column) override
+    bool IsContainer(const wxDataViewItem &item) const override
     {
-        if (column < kFirstCheck)
+        const auto place = placeOf(item);
+        if (!place)
+            return true;
+        const core::Benchmark *benchmark = Find(place->row);
+        return !place->metric && benchmark && !benchmark->metrics.empty();
+    }
+
+    bool HasContainerColumns(const wxDataViewItem &) const override { return true; }
+
+    unsigned GetChildren(const wxDataViewItem &item, wxDataViewItemArray &children) const override
+    {
+        const auto place = placeOf(item);
+        const auto &rows = m_panel.GetTable().benchmarks;
+        if (!place) {
+            for (std::size_t row = 0; row < rows.size(); ++row)
+                children.push_back(itemOf(row, std::nullopt));
+        } else if (const core::Benchmark *benchmark = Find(place->row); benchmark && !place->metric) {
+            for (std::size_t metric = 0; metric < benchmark->metrics.size(); ++metric)
+                children.push_back(itemOf(place->row, metric));
+        }
+        return static_cast<unsigned>(children.size());
+    }
+
+    bool HasValue(const wxDataViewItem &item, unsigned column) const override
+    {
+        const auto place = placeOf(item);
+        if (!place || column == kTitle)
+            return true;
+        return column == kMet ? place->metric.has_value() : !place->metric;
+    }
+
+    void GetValue(wxVariant &value, const wxDataViewItem &item, unsigned column) const override
+    {
+        const auto place = placeOf(item);
+        const core::Benchmark *benchmark = place ? Find(place->row) : nullptr;
+        const core::Metric *metric =
+            benchmark && place->metric && *place->metric < benchmark->metrics.size() ? &benchmark->metrics[*place->metric]
+                                                                                     : nullptr;
+        if (column == kTitle)
+            value = wxString::FromUTF8(metric ? metric->text : benchmark && !place->metric ? benchmark->title : "");
+        else if (column == kMet)
+            value = metric && metric->met;
+        else
+            value = benchmark && !place->metric && benchmark->has(checkOf(column));
+    }
+
+    bool SetValue(const wxVariant &value, const wxDataViewItem &item, unsigned column) override
+    {
+        const auto place = placeOf(item);
+        if (!place || column == kTitle)
             return false;
         // Saving can reload the table, which is not safe inside this callback.
-        m_panel.CallAfter([&panel = m_panel, row, column, checked = value.GetBool()] {
-            panel.SetCheck(row, checkOf(column), checked);
+        m_panel.CallAfter([&panel = m_panel, place = *place, column, checked = value.GetBool()] {
+            if (column == kMet && place.metric)
+                panel.SetMet(place.row, *place.metric, checked);
+            else if (column >= kFirstCheck && !place.metric)
+                panel.SetCheck(place.row, checkOf(column), checked);
         });
         return false;
     }
 
-    bool IsEnabledByRow(unsigned row, unsigned column) const override
+    bool IsEnabled(const wxDataViewItem &item, unsigned column) const override
     {
-        const auto &rows = m_panel.GetTable().benchmarks;
-        if (column < kFirstCheck)
+        if (column == kTitle)
             return true;
-        return m_panel.IsEditable() && row < rows.size() && rows[row].canChange(checkOf(column));
+        const auto place = placeOf(item);
+        const core::Benchmark *benchmark = place ? Find(place->row) : nullptr;
+        if (!benchmark || !m_panel.IsEditable())
+            return false;
+        if (column == kMet)
+            return place->metric && *place->metric < benchmark->metrics.size();
+        return !place->metric && benchmark->canChange(checkOf(column));
     }
 
 private:
+    const core::Benchmark *Find(std::size_t row) const
+    {
+        const auto &rows = m_panel.GetTable().benchmarks;
+        return row < rows.size() ? &rows[row] : nullptr;
+    }
+
     BenchmarkPanel &m_panel;
 };
 
@@ -110,16 +207,19 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_up = new wxButton(this, wxID_ANY, "Move Up");
     m_down = new wxButton(this, wxID_ANY, "Move Down");
+    m_generate->SetName("generate-benchmarks");
+    m_add->SetName("add-benchmark");
+    m_edit->SetName("edit-benchmark");
 
     m_list = new wxDataViewCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_SINGLE | wxDV_ROW_LINES);
+    m_list->SetName("benchmark-list");
     m_model = new BenchmarkModel(*this);
     m_list->AssociateModel(m_model);
     m_model->DecRef();
-    m_list->AppendTextColumn("Benchmark", kTitle, wxDATAVIEW_CELL_INERT, FromDIP(260));
-    m_list->AppendTextColumn("Success metric", kMetric, wxDATAVIEW_CELL_INERT, FromDIP(240));
-    const char *const checks[] = {"Done", "Reviewed", "Merged"};
-    for (unsigned i = 0; i < 3; ++i)
-        m_list->AppendToggleColumn(checks[i], kFirstCheck + i, wxDATAVIEW_CELL_ACTIVATABLE, FromDIP(75),
+    m_list->AppendTextColumn("Benchmark and success metrics", kTitle, wxDATAVIEW_CELL_INERT, FromDIP(400));
+    const char *const checks[] = {"Met", "Done", "Reviewed", "Merged"};
+    for (unsigned i = 0; i < 4; ++i)
+        m_list->AppendToggleColumn(checks[i], kMet + i, wxDATAVIEW_CELL_ACTIVATABLE, FromDIP(kCheckWidth),
                                    wxALIGN_CENTER, 0);
 
     m_message = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
@@ -148,18 +248,28 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     onSelected(m_delete, [this](std::size_t selected) { AskDelete(selected); });
     onSelected(m_up, [this](std::size_t selected) { Move(selected, -1); });
     onSelected(m_down, [this](std::size_t selected) { Move(selected, +1); });
-    // Share the spare width between the text columns; the checks stay narrow.
+    // The text gets the spare width; the boxes stay narrow.
     m_list->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
         event.Skip();
-        const int text = std::max(m_list->GetClientSize().x - 3 * FromDIP(75), FromDIP(200));
-        m_list->GetColumn(kTitle)->SetWidth(text / 2);
-        m_list->GetColumn(kMetric)->SetWidth(text - text / 2);
+        const int text = std::max(m_list->GetClientSize().x - 4 * FromDIP(int(kCheckWidth)), FromDIP(200));
+        m_list->GetColumn(kTitle)->SetWidth(text);
     });
     m_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent &) { UpdateButtons(); });
+    // Remember which benchmarks are collapsed, so that reloading keeps them so.
+    m_list->Bind(wxEVT_DATAVIEW_ITEM_COLLAPSED, [this](wxDataViewEvent &event) {
+        const auto place = placeOf(event.GetItem());
+        if (place && !place->metric && place->row < m_table.benchmarks.size())
+            m_collapsed.insert(m_table.benchmarks[place->row].title);
+    });
+    m_list->Bind(wxEVT_DATAVIEW_ITEM_EXPANDED, [this](wxDataViewEvent &event) {
+        const auto place = placeOf(event.GetItem());
+        if (place && !place->metric && place->row < m_table.benchmarks.size())
+            m_collapsed.erase(m_table.benchmarks[place->row].title);
+    });
     m_list->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent &event) {
         const auto *column = event.GetDataViewColumn();
-        if (column && column->GetModelColumn() >= kFirstCheck)
-            return; // a quick second click on a check is not a request to edit
+        if (column && column->GetModelColumn() >= kMet)
+            return; // a quick second click on a box is not a request to edit
         CallAfter([this] {
             if (const auto selected = GetSelectedRow(); selected && IsEditable())
                 AskEdit(*selected);
@@ -175,11 +285,25 @@ void BenchmarkPanel::ShowVersion(const core::Version &version)
 
 void BenchmarkPanel::Reload()
 {
-    const auto selected = GetSelectedRow();
+    const auto selected = placeOf(m_list->GetSelection());
+    const std::set<std::string> collapsed = m_collapsed; // rebuilding the list may report collapses
     m_table = m_file.table(m_version);
-    m_model->Reset(static_cast<unsigned>(m_table.benchmarks.size()));
-    if (selected && *selected < m_table.benchmarks.size())
-        SelectRow(*selected);
+    m_model->Cleared();
+    m_collapsed = collapsed;
+    // Metrics show under their benchmark unless the user collapsed it.
+    for (std::size_t row = 0; row < m_table.benchmarks.size(); ++row) {
+        const core::Benchmark &benchmark = m_table.benchmarks[row];
+        if (!benchmark.metrics.empty() && !m_collapsed.contains(benchmark.title))
+            m_list->Expand(itemOf(row, std::nullopt));
+    }
+    if (selected && selected->row < m_table.benchmarks.size()) {
+        const auto &metrics = m_table.benchmarks[selected->row].metrics;
+        const bool metricShown = selected->metric && *selected->metric < metrics.size() &&
+                                 m_list->IsExpanded(itemOf(selected->row, std::nullopt));
+        const wxDataViewItem item = itemOf(selected->row, metricShown ? selected->metric : std::nullopt);
+        m_list->Select(item);
+        m_list->EnsureVisible(item);
+    }
 
     if (!m_file.error().empty())
         SetMessage(wxString::FromUTF8(m_file.error()), true);
@@ -188,7 +312,8 @@ void BenchmarkPanel::Reload()
     else if (m_table.benchmarks.empty())
         SetMessage("Press Add to write a benchmark, or Generate to let an agent suggest some.", false);
     else
-        SetMessage("Changes are saved automatically.", false);
+        SetMessage("Changes are saved automatically. A benchmark can be done once all its success metrics are met.",
+                   false);
     UpdateButtons();
 }
 
@@ -216,6 +341,15 @@ void BenchmarkPanel::SetCheck(std::size_t row, core::Check check, bool value)
         return;
     auto table = m_table;
     table.benchmarks[row].set(check, value);
+    Save(table);
+}
+
+void BenchmarkPanel::SetMet(std::size_t row, std::size_t metric, bool value)
+{
+    if (!IsEditable() || row >= m_table.benchmarks.size() || metric >= m_table.benchmarks[row].metrics.size())
+        return;
+    auto table = m_table;
+    table.benchmarks[row].setMet(metric, value);
     Save(table);
 }
 
@@ -316,19 +450,37 @@ void BenchmarkPanel::AskDelete(std::size_t row)
 
 std::optional<std::size_t> BenchmarkPanel::GetSelectedRow() const
 {
-    const wxDataViewItem item = m_list->GetSelection();
-    if (!item.IsOk())
-        return std::nullopt;
-    const std::size_t row = m_model->GetRow(item);
-    return row < m_table.benchmarks.size() ? std::optional(row) : std::nullopt;
+    // A selected metric stands for its benchmark.
+    const auto place = placeOf(m_list->GetSelection());
+    return place && place->row < m_table.benchmarks.size() ? std::optional(place->row) : std::nullopt;
 }
 
 void BenchmarkPanel::SelectRow(std::size_t row)
 {
-    const wxDataViewItem item = m_model->GetItem(static_cast<unsigned>(row));
+    const wxDataViewItem item = itemOf(row, std::nullopt);
     m_list->Select(item);
     m_list->EnsureVisible(item);
     UpdateButtons();
+}
+
+wxDataViewItem BenchmarkPanel::GetItem(std::size_t row, std::optional<std::size_t> metric) const
+{
+    return itemOf(row, metric);
+}
+
+bool BenchmarkPanel::IsExpanded(std::size_t row) const
+{
+    return row < m_table.benchmarks.size() && m_list->IsExpanded(itemOf(row, std::nullopt));
+}
+
+void BenchmarkPanel::Expand(std::size_t row, bool expand)
+{
+    if (row >= m_table.benchmarks.size() || m_table.benchmarks[row].metrics.empty())
+        return;
+    if (expand)
+        m_list->Expand(itemOf(row, std::nullopt));
+    else
+        m_list->Collapse(itemOf(row, std::nullopt));
 }
 
 void BenchmarkPanel::UpdateButtons()

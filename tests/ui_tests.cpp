@@ -335,9 +335,124 @@ void testBenchmarks(const fs::path &dir)
 }
 
 template <typename Control>
-Control *find(wxDialog *dialog, const char *name)
+Control *find(wxWindow *parent, const char *name)
 {
-    return dynamic_cast<Control *>(wxWindow::FindWindowByName(name, dialog));
+    return dynamic_cast<Control *>(wxWindow::FindWindowByName(name, parent));
+}
+
+void click(wxButton *button)
+{
+    wxCommandEvent event(wxEVT_BUTTON, button->GetId());
+    event.SetEventObject(button);
+    button->ProcessWindowEvent(event);
+}
+
+void testMetrics(const fs::path &dir)
+{
+    using core::Check;
+    const fs::path root = dir / "metrics";
+    fs::create_directories(root);
+
+    DialogAnswers dialogs;
+    auto *frame = newFrame(dir / "metrics-session.txt");
+    frame->Show();
+    frame->OpenFolders({root});
+    auto *page = frame->GetPage(0);
+    auto *panel = page->GetBenchmarks();
+    auto *list = panel->GetList();
+    wxDataViewModel *model = list->GetModel();
+    const auto saved = [&] { return core::BenchmarkFile(page->GetProject()).table({0, 0, 1}); };
+    const auto value = [&](const wxDataViewItem &item, unsigned column) {
+        wxVariant result;
+        model->GetValue(result, item, column);
+        return result;
+    };
+    enum : unsigned { kTitle, kMet, kDone, kReviewed, kMerged };
+
+    // Metrics are typed one per line, and show under their benchmark.
+    dialogs.Expect([](wxDialog *dialog) {
+        find<wxTextCtrl>(dialog, "benchmark-title")->SetValue("Shop");
+        find<wxTextCtrl>(dialog, "benchmark-metrics")->SetValue("Lists products\n\n  Takes payment \n");
+        return wxID_OK;
+    });
+    click(find<wxButton>(panel, "add-benchmark"));
+    panel->Add({"Plain", {}});
+    auto table = saved();
+    CHECK(table.benchmarks.size() == 2 && table.benchmarks[0].metrics.size() == 2);
+    CHECK(table.benchmarks[0].metrics[1].text == "Takes payment" && !table.benchmarks[0].metrics[1].met);
+    const wxDataViewItem shop = panel->GetItem(0);
+    CHECK(model->IsContainer(shop) && !model->IsContainer(panel->GetItem(1)));
+    CHECK(panel->IsExpanded(0));
+    wxDataViewItemArray children;
+    CHECK(model->GetChildren(shop, children) == 2);
+    CHECK(children[0] == panel->GetItem(0, 0) && model->GetParent(children[1]) == shop);
+    CHECK(value(children[1], kTitle).GetString() == "Takes payment");
+    CHECK(value(shop, kTitle).GetString() == "Shop");
+    // Benchmarks show the checks, metrics only their Met box.
+    CHECK(!model->HasValue(shop, kMet) && model->HasValue(shop, kDone));
+    CHECK(model->HasValue(children[0], kMet) && !model->HasValue(children[0], kDone));
+
+    // Done waits until every metric is met.
+    CHECK(!model->IsEnabled(shop, kDone) && model->IsEnabled(children[0], kMet));
+    panel->SetCheck(0, Check::Done, true);
+    CHECK(!saved().benchmarks[0].done);
+    panel->SetMet(0, 0, true);
+    CHECK(saved().benchmarks[0].metrics[0].met && value(panel->GetItem(0, 0), kMet).GetBool());
+    CHECK(!model->IsEnabled(shop, kDone));
+    panel->SetMet(0, 1, true);
+    CHECK(model->IsEnabled(shop, kDone));
+    panel->SetCheck(0, Check::Done, true);
+    panel->SetCheck(0, Check::Reviewed, true);
+    CHECK(saved().benchmarks[0].reviewed && value(shop, kReviewed).GetBool());
+    // A benchmark without metrics can be done at once.
+    CHECK(model->IsEnabled(panel->GetItem(1), kDone));
+
+    // A metric that is no longer met clears the checks.
+    panel->SetMet(0, 1, false);
+    table = saved();
+    CHECK(!table.benchmarks[0].done && !table.benchmarks[0].reviewed && table.benchmarks[0].metrics[0].met);
+
+    // Editing keeps the metrics that stay the same, met or not.
+    panel->SetMet(0, 1, true);
+    panel->SetCheck(0, Check::Done, true);
+    list->Select(panel->GetItem(0, 1)); // a selected metric stands for its benchmark
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *metrics = find<wxTextCtrl>(dialog, "benchmark-metrics");
+        CHECK(metrics->GetValue() == "Lists products\nTakes payment");
+        metrics->SetValue("Lists products\nShips abroad");
+        return wxID_OK;
+    });
+    click(find<wxButton>(panel, "edit-benchmark"));
+    table = saved();
+    CHECK(table.benchmarks[0].metrics.size() == 2 && table.benchmarks[0].metrics[0].met);
+    CHECK(table.benchmarks[0].metrics[1].text == "Ships abroad" && !table.benchmarks[0].metrics[1].met);
+    CHECK(!table.benchmarks[0].done); // a new metric is not met yet
+
+    // Collapsing hides the metrics, and stays so when the table is reloaded.
+    panel->Expand(0, false);
+    CHECK(!panel->IsExpanded(0));
+    panel->SetMet(0, 1, true);
+    CHECK(!panel->IsExpanded(0) && saved().benchmarks[0].metricsMet());
+    panel->Expand(0, true);
+    panel->Reload();
+    CHECK(panel->IsExpanded(0));
+
+    // A done version locks the metrics too.
+    panel->SetCheck(0, Check::Done, true);
+    panel->SetCheck(1, Check::Done, true);
+    for (const Check check : {Check::Reviewed, Check::Merged}) {
+        panel->SetCheck(0, check, true);
+        panel->SetCheck(1, check, true);
+    }
+    panel->SetVersionDone(true);
+    CHECK(saved().done);
+    CHECK(!model->IsEnabled(panel->GetItem(0, 0), kMet));
+    panel->SetMet(0, 0, false);
+    CHECK(saved().benchmarks[0].metrics[0].met);
+
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
 }
 
 void testGenerating(const fs::path &dir)
@@ -552,13 +667,6 @@ void choose(wxChoice *choice, int item)
     choice->ProcessWindowEvent(event);
 }
 
-void click(wxButton *button)
-{
-    wxCommandEvent event(wxEVT_BUTTON, button->GetId());
-    event.SetEventObject(button);
-    button->ProcessWindowEvent(event);
-}
-
 void testModelsAndLog(const fs::path &dir)
 {
     const fs::path root = dir / "models";
@@ -679,6 +787,7 @@ int main(int argc, char **argv)
     testTabsAndSession(dir);
     testInstructions(dir);
     testBenchmarks(dir);
+    testMetrics(dir);
     testGenerating(dir);
     testChoosingAgents(dir);
     testModelsAndLog(dir);
