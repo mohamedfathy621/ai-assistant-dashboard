@@ -1,12 +1,14 @@
 #pragma once
 
 #include "core/Settings.h"
+#include "ui/WorkDialog.h"
 
 #include <wx/aui/auibook.h>
 #include <wx/frame.h>
 #include <wx/panel.h>
 
 #include <filesystem>
+#include <functional>
 #include <vector>
 
 namespace core {
@@ -16,16 +18,19 @@ class AgentLog;
 class AgentBar;
 class LogPanel;
 class ProjectPage;
+class wxButton;
 class wxSplitterWindow;
 class wxToggleButton;
 
-class MainFrame : public wxFrame
+// While an agent works, only the agent log stays usable, with a way to stop it.
+class MainFrame : public wxFrame, public WorkObserver
 {
 public:
     // The open folders are remembered in sessionFile, and the other choices in
     // settingsFile. agents must not be empty. The log must outlive the window.
     MainFrame(std::filesystem::path sessionFile, std::vector<core::Agent *> agents,
               std::filesystem::path settingsFile, core::AgentLog &log);
+    ~MainFrame() override;
 
     void RestoreSession();
     // Opens one tab per folder. A folder that is already open is selected instead.
@@ -40,7 +45,12 @@ public:
     ProjectPage *GetPage(std::size_t index) const;
     ProjectPage *GetCurrentPage() const;
 
+    void WorkStarted(std::function<void()> stop) override;
+    void WorkEnded() override;
+
 private:
+    // Enables everything but the agent log, which stays usable.
+    void EnableAllButLog(bool enable);
     void CreateMenus();
     // Returns the folders that do not exist.
     std::vector<std::filesystem::path> AddTabs(const std::vector<std::filesystem::path> &folders);
@@ -55,7 +65,10 @@ private:
 
     std::filesystem::path m_sessionFile;
     core::SettingsFile m_settings;
+    wxButton *m_openButton = nullptr;
     wxToggleButton *m_logButton = nullptr;
+    std::function<void()> m_stopWork; // set while an agent works
+    bool m_closeAfterWork = false;
     wxSplitterWindow *m_split = nullptr;
     LogPanel *m_logPanel = nullptr;
     wxPanel *m_main = nullptr;

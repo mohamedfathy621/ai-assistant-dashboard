@@ -277,7 +277,7 @@ bool AgentBar::SignOut()
         done = RunWithProgress(this, "Sign out of " + name, "Signing out of " + name + "...",
                                [&](std::stop_token stop) { GetAgent().signOut(stop); });
         if (!done)
-            Report(core::LogKind::Info, "Cancelled.");
+            Report(core::LogKind::Info, "Stopped.");
     } catch (const std::runtime_error &error) {
         Report(core::LogKind::Error, error.what());
         wxMessageDialog(this, wxString::FromUTF8(error.what()), "Sign out of " + name, wxOK | wxICON_ERROR).ShowModal();
@@ -306,7 +306,7 @@ bool AgentBar::RunStep(const wxString &title, const wxString &question, const wx
             const bool done =
                 RunWithProgress(this, title, progress, [&](std::stop_token stop) { (agent.*step)(stop); });
             if (!done)
-                Report(core::LogKind::Info, "Cancelled.");
+                Report(core::LogKind::Info, "Stopped.");
             return done;
         } catch (const std::runtime_error &error) {
             Report(core::LogKind::Error, error.what());

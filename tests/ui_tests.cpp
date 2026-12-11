@@ -19,13 +19,17 @@
 #include <wx/choice.h>
 #include <wx/dialog.h>
 #include <wx/init.h>
+#include <wx/menu.h>
 #include <wx/modalhook.h>
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
+#include <wx/timer.h>
+#include <wx/weakref.h>
 
 #include <windows.h>
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <thread>
@@ -80,6 +84,8 @@ public:
     std::vector<core::AgentRequest> requests;
     std::vector<core::AgentModel> modelList = {{"m1", "Model One"}, {"m2", "Model Two"}};
     bool failInstall = false;
+    bool waitForStop = false;              // ask works until it is stopped
+    std::atomic<bool> waiting = false;     // ask is waiting to be stopped
 
     std::string id() const override { return m_name + "-id"; }
     std::string name() const override { return m_name; }
@@ -96,9 +102,16 @@ public:
     void signIn(std::stop_token) override { state = core::AgentState::Ready; }
     void signOut(std::stop_token) override { state = core::AgentState::SignedOut; }
     std::vector<core::AgentModel> models(std::stop_token) override { return modelList; }
-    core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
+    core::AgentReply ask(const core::AgentRequest &request, std::stop_token stop) override
     {
         requests.push_back(request);
+        if (waitForStop) {
+            waiting = true;
+            while (!stop.stop_requested())
+                Sleep(5);
+            waiting = false;
+            throw core::Cancelled();
+        }
         report(core::LogKind::Info, m_name + " started");
         report(core::LogKind::Tool, "Read: notes.txt");
         report(core::LogKind::Raw, R"({"raw":1})");
@@ -938,6 +951,91 @@ void testPlans(const fs::path &dir)
     g_agent.state = core::AgentState::NotInstalled;
 }
 
+// Runs the action once the test agent is working, from the work's own loop. A
+// timer, because events posted again and again would keep that loop from ending.
+void whenWorking(std::function<void()> action)
+{
+    auto *timer = new wxTimer;
+    timer->Bind(wxEVT_TIMER, [timer, action](wxTimerEvent &) {
+        if (!IsWorkRunning() || !g_agent.waiting)
+            return;
+        timer->Stop();
+        wxTheApp->CallAfter([timer] { delete timer; });
+        action();
+    });
+    timer->Start(10);
+}
+
+void testStopping(const fs::path &dir)
+{
+    const fs::path root = dir / "stopping";
+    fs::create_directories(root);
+
+    DialogAnswers dialogs;
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    auto *frame = newFrame(dir / "stopping-session.txt");
+    frame->Show();
+    frame->OpenFolders({root});
+    frame->GetAgentBar()->SelectAgent(0);
+    frame->ShowLog(true);
+    auto *page = frame->GetPage(0);
+    auto *stop = frame->GetLogPanel()->GetStopButton();
+    const auto loggedStopped = [] {
+        for (const core::LogEntry &entry : g_log.entries()) {
+            if (entry.kind == core::LogKind::Info && entry.text == "Stopped.")
+                return true;
+        }
+        return false;
+    };
+    CHECK(!stop->IsEnabled() && !IsWorkRunning());
+    page->GetEditor()->GetTextCtrl()->SetValue("Build a shop");
+    g_log.clear();
+
+    // While the agent works, only the log is usable, and its Stop ends the work.
+    g_agent.waitForStop = true;
+    bool checked = false;
+    whenWorking([&] {
+        checked = true;
+        CHECK(stop->IsEnabled() && frame->IsEnabled() && frame->GetLogPanel()->IsEnabled());
+        CHECK(!frame->GetCurrentPage()->IsEnabled() && !frame->GetAgentBar()->IsEnabled());
+        CHECK(!frame->GetMenuBar()->IsEnabled(wxID_OPEN));
+        CHECK(dynamic_cast<wxDialog *>(wxWindow::FindWindowByName(kWorkDialogName)) != nullptr);
+        click(stop);
+        CHECK(!stop->IsEnabled());
+    });
+    dialogs.Expect(wxID_OK); // start
+    page->Generate();
+    CHECK(checked && !g_agent.waiting);
+    CHECK(!IsWorkRunning() && !stop->IsEnabled());
+    CHECK(frame->GetCurrentPage()->IsEnabled() && frame->GetAgentBar()->IsEnabled());
+    CHECK(frame->GetMenuBar()->IsEnabled(wxID_OPEN));
+    CHECK(loggedStopped());
+    CHECK(core::BenchmarkFile(page->GetProject()).table({0, 0, 1}).benchmarks.empty());
+
+    // Closing the app while the agent works asks first, then stops it and closes.
+    wxWeakRef<MainFrame> alive(frame);
+    whenWorking([&] {
+        frame->Close();
+        CHECK(IsWorkRunning()); // kept working
+        whenWorking([&] { frame->Close(); });
+    });
+    dialogs.Expect(wxID_OK);  // start
+    dialogs.Expect(wxID_NO);  // keep working
+    dialogs.Expect(wxID_YES); // stop and close
+    dialogs.Expect(wxID_NO);  // the instructions were never saved
+    page->Generate();
+    CHECK(!IsWorkRunning());
+    for (int i = 0; i < 5 && alive; ++i) {
+        wxTheApp->ProcessPendingEvents();
+        wxTheApp->ProcessIdle();
+    }
+    CHECK(!alive);
+    CHECK(dialogs.AllUsed());
+    g_agent.waitForStop = false;
+    g_agent.state = core::AgentState::NotInstalled;
+}
+
 // Internal wxWidgets errors must fail the tests, not just be printed.
 void onAssert(const wxString &file, int line, const wxString &, const wxString &condition, const wxString &message)
 {
@@ -969,6 +1067,7 @@ int main(int argc, char **argv)
     testChoosingAgents(dir);
     testModelsAndLog(dir);
     testPlans(dir);
+    testStopping(dir);
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;

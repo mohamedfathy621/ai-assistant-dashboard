@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <functional>
 
+class wxButton;
 class wxCheckBox;
 class wxTextCtrl;
 
@@ -25,6 +26,9 @@ public:
     bool IsShowingRaw() const;
     void ShowRaw(bool raw);
     wxTextCtrl *GetTextCtrl() const { return m_text; }
+    // While an agent works, Stop calls stop. Pass nullptr when it has ended.
+    void SetStop(std::function<void()> stop);
+    wxButton *GetStopButton() const { return m_stop; }
     // Shows what was written since the last time. Happens by itself shortly
     // after each new entry.
     void Update();
@@ -38,6 +42,8 @@ private:
     std::size_t m_shown = 0; // entries of the log that are in the text
     std::chrono::system_clock::time_point m_first{}; // time of the first of them
 
+    std::function<void()> m_onStop;
+    wxButton *m_stop = nullptr;
     wxCheckBox *m_raw = nullptr;
     wxTextCtrl *m_text = nullptr;
 };

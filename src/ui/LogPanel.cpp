@@ -10,6 +10,10 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
 {
     auto *title = new wxStaticText(this, wxID_ANY, "Agent Log");
     title->SetFont(title->GetFont().Bold());
+    m_stop = new wxButton(this, wxID_ANY, "Stop", wxDefaultPosition, wxDefaultSize, wxBU_EXACTFIT,
+                          wxDefaultValidator, "stop-agent");
+    m_stop->SetToolTip("Stop what the agent is doing now");
+    m_stop->Disable();
     m_raw = new wxCheckBox(this, wxID_ANY, "Show raw output", wxDefaultPosition, wxDefaultSize, 0,
                            wxDefaultValidator, "raw-output");
     m_raw->SetToolTip("Show the agent program's output exactly as it printed it.");
@@ -26,6 +30,7 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
     auto *header = new wxBoxSizer(wxHORIZONTAL);
     header->Add(title, wxSizerFlags().CenterVertical());
     header->AddStretchSpacer();
+    header->Add(m_stop, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
     header->Add(m_raw, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(6)));
     header->Add(clear, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(4)));
     header->Add(hide, wxSizerFlags().CenterVertical());
@@ -36,6 +41,12 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
 
     m_raw->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { Rebuild(); });
     clear->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_log.clear(); });
+    m_stop->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+        if (m_onStop) {
+            m_stop->Disable();
+            m_onStop();
+        }
+    });
     hide->Bind(wxEVT_BUTTON, [onHide](wxCommandEvent &) {
         if (onHide)
             onHide();
@@ -53,6 +64,12 @@ LogPanel::LogPanel(wxWindow *parent, core::AgentLog &log, std::function<void()> 
 LogPanel::~LogPanel()
 {
     m_log.setListener(nullptr);
+}
+
+void LogPanel::SetStop(std::function<void()> stop)
+{
+    m_onStop = std::move(stop);
+    m_stop->Enable(m_onStop != nullptr);
 }
 
 bool LogPanel::IsShowingRaw() const

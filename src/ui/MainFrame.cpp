@@ -33,12 +33,12 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     auto *content = new wxPanel(this);
 
     auto *toolbar = new wxPanel(content);
-    auto *openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
+    m_openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
     m_logButton = new wxToggleButton(toolbar, wxID_ANY, "Agent Log", wxDefaultPosition, wxDefaultSize, 0,
                                      wxDefaultValidator, "log-toggle");
     m_logButton->SetToolTip("Show or hide what the agents do while they work (Ctrl+Shift+L)");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
-    toolbarSizer->Add(openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
+    toolbarSizer->Add(m_openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
     toolbarSizer->Add(m_logButton, wxSizerFlags().CenterVertical());
     m_agentBar = new AgentBar(toolbar, std::move(agents), m_settings);
     toolbarSizer->Add(m_agentBar, wxSizerFlags(1).Expand().Border(wxRIGHT, FromDIP(8)));
@@ -98,7 +98,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     // set up the agent.
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent &event) {
         event.Skip();
-        if (!event.GetActive() || IsBeingDeleted())
+        if (!event.GetActive() || IsBeingDeleted() || IsWorkRunning())
             return;
         m_agentBar->CheckAgent();
         if (GetCurrentPage())
@@ -113,6 +113,48 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_logPanel->Hide();
     ShowLog(m_settings.get().logOpen);
     UpdateView();
+    SetWorkObserver(this);
+}
+
+MainFrame::~MainFrame()
+{
+    if (GetWorkObserver() == this)
+        SetWorkObserver(nullptr);
+}
+
+void MainFrame::EnableAllButLog(bool enable)
+{
+    m_main->Enable(enable);
+    m_openButton->Enable(enable);
+    m_agentBar->Enable(enable);
+    // The File menu acts on the projects; View only shows or hides the log.
+    for (wxMenuItem *item : GetMenuBar()->GetMenu(0)->GetMenuItems()) {
+        if (!item->IsSeparator())
+            item->Enable(enable);
+    }
+}
+
+void MainFrame::WorkStarted(std::function<void()> stop)
+{
+    // Everything is disabled while work runs: bring back the log.
+    Enable();
+    EnableAllButLog(false);
+    m_stopWork = std::move(stop);
+    m_logPanel->SetStop([this] {
+        if (m_stopWork)
+            m_stopWork();
+    });
+}
+
+void MainFrame::WorkEnded()
+{
+    m_logPanel->SetStop(nullptr);
+    m_stopWork = nullptr;
+    EnableAllButLog(true);
+    if (m_closeAfterWork) {
+        m_closeAfterWork = false;
+        CallAfter([this] { Close(); });
+    }
 }
 
 bool MainFrame::IsLogShown() const
@@ -264,6 +306,21 @@ void MainFrame::OnTabClosed()
 
 void MainFrame::OnCloseWindow(wxCloseEvent &event)
 {
+    // The app closes once the agent has stopped.
+    if (IsWorkRunning() && m_stopWork) {
+        if (event.CanVeto()) {
+            event.Veto();
+            wxMessageDialog dialog(this, "An agent is still working. Stop it and close the app?", "Close",
+                                   wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+            dialog.SetYesNoLabels("Stop and Close", "Keep Working");
+            if (dialog.ShowModal() == wxID_YES) {
+                m_closeAfterWork = true;
+                m_stopWork();
+            }
+            return;
+        }
+        m_stopWork();
+    }
     const int selection = m_tabs->GetSelection();
     for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i) {
         if (!GetPage(i)->GetEditor()->IsModified())

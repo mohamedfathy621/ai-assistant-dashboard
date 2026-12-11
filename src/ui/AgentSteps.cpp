@@ -123,7 +123,7 @@ bool RunAgentWork(wxWindow *parent, AgentBar &agentBar, const wxString &title, c
     while (true) {
         try {
             if (!RunWithProgress(parent, title, message, work)) {
-                agentBar.Report(core::LogKind::Info, "Cancelled.");
+                agentBar.Report(core::LogKind::Info, "Stopped.");
                 return false;
             }
             return true;
