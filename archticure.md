@@ -32,6 +32,22 @@ A- the agent for now should be claud agent but works with a plan not a API key
 
     P.S if you have a better option than injecting prompts in claude code cli please give me suggestions
 
+V-1.0.1
+1-for this version we will need to add options for using diffrenet agents and not just claude
+2-for this version we will stick with google antigravity together with claude
+3- the user should have the ablility to switch between claude or antigravity
+4- antigravity should have the same interface and use flow as claude in the previous version nothing less nothing more
+
+success metrics for this version is
+
+1- can switch between google antigravity and claude code
+
+2- can logout of google antigravity and can logout of claude code
+
+3- same interface nothing more nothing less for google antigravity as claude in the last verison
+
+4- can use only one of them for now
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
