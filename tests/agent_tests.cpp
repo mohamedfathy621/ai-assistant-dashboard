@@ -2,6 +2,7 @@
 #include "core/Antigravity.h"
 #include "core/BenchmarkGenerator.h"
 #include "core/ClaudeCode.h"
+#include "core/PlanGenerator.h"
 #include "core/Process.h"
 #include "core/TextFile.h"
 
@@ -252,6 +253,28 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(fs::is_empty(project));
 
+    // A plan of action: questions, answers, then changes, in one conversation.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "questions");
+    core::PlanGenerator planner(claude, project, true, "sonnet");
+    const std::vector<core::Benchmark> benchmarks = {{"Shop", {{"Lists products", true}, {"Takes payment"}}, false}};
+    auto plan = planner.start("Build \"a shop\"", benchmarks, {});
+    CHECK(plan.questions.size() == 1 && plan.plan.empty());
+    plan = planner.answer({{"Which database should it use?", "SQLite"}}, {});
+    CHECK(plan.questions.empty() && plan.plan == "# Plan\n\n1. Build the sign-in page.\n2. List the products.\n");
+    plan = planner.revise("Shorter", "# My edited plan", {});
+    CHECK(plan.plan == "# Revised plan\n\nAs you asked.\n");
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "plan of action") && contains(log, "Build \"a shop\""));
+    CHECK(contains(log, "\"Takes payment\"") && contains(log, "\"met\": true"));
+    CHECK(contains(log, "cannot edit or create any files: only reply with the plan"));
+    CHECK(contains(log, "Answer: SQLite") && contains(log, "# My edited plan") && contains(log, "Shorter"));
+    CHECK(contains(log, "[--resume] [session-1]") && contains(log, "[--model] [sonnet]"));
+    CHECK(contains(log, "[--tools] [Read,Glob,Grep]"));
+    core::writeTextFile(mode, "empty-plan");
+    CHECK(contains(errorOf([&] { planner.start("x", benchmarks, {}); }), "did not write a plan"));
+    CHECK(fs::is_empty(project));
+
     const std::pair<const char *, const char *> problems[] = {
         {"signed-out", "not signed in"}, {"limit", "resets 3pm"},           {"offline", "internet connection"},
         {"old", "too old"},              {"garbage", "did not answer. Hello!"}, {"unstructured", "could not be used"}};
@@ -327,6 +350,15 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, "You cannot edit or create any files"));
     const std::u8string name = project.filename().u8string();
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
+    CHECK(fs::is_empty(project));
+
+    // A plan of action, with the same permissions.
+    core::PlanGenerator planner(agy, project, true, "agy-deep");
+    CHECK(planner.start("x", {{"Shop", {{"Lists products"}}}}, {}).plan.starts_with("# Plan\n"));
+    CHECK(planner.revise("Shorter", "# Plan", {}).plan.starts_with("# Revised plan"));
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "only reply with the plan") && contains(log, "Lists products"));
+    CHECK(contains(log, "\"deny\":[\"command(*)\",\"mcp(*)\"]"));
     CHECK(fs::is_empty(project));
     SetEnvironmentVariableW(L"GEMINI_API_KEY", nullptr);
 

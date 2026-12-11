@@ -114,4 +114,28 @@ void Project::saveInstructions(const Version &version, std::string_view text) co
     writeTextFile(instructionsFile(version), text);
 }
 
+fs::path Project::planFile(const Version &version) const
+{
+    return m_root / ".ai-dashboard" / "plans" / (version.toString() + ".md");
+}
+
+bool Project::hasPlan(const Version &version) const
+{
+    std::error_code ec;
+    return fs::is_regular_file(planFile(version), ec);
+}
+
+std::string Project::loadPlan(const Version &version) const
+{
+    if (!hasPlan(version))
+        return {};
+    return readTextFile(planFile(version));
+}
+
+void Project::savePlan(const Version &version, std::string_view text) const
+{
+    requireFolder();
+    writeTextFile(planFile(version), text);
+}
+
 } // namespace core

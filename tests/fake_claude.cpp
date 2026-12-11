@@ -67,6 +67,8 @@ std::string failure(const std::string &fields)
                   "}");
 }
 
+bool g_planSchema = false; // the answer asked for is a plan
+
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
     if (mode == "signed-out") {
@@ -95,6 +97,19 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    // A plan of action, when the answer asked for has one.
+    if (g_planSchema) {
+        if (prompt.find("<feedback>") != std::string::npos)
+            std::cout << reply(R"({"questions":[],"plan":"# Revised plan\n\nAs you asked."})");
+        else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
+            std::cout << reply(R"({"questions":["Which database should it use?"],"plan":""})");
+        else if (mode == "empty-plan")
+            std::cout << reply(R"({"questions":[],"plan":"  "})");
+        else
+            std::cout << reply(R"({"questions":[],"plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})");
+        return 0;
+    }
 
     if (prompt.find("<feedback>") != std::string::npos)
         std::cout << reply(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metrics":["As you asked"]}]})");
@@ -219,5 +234,7 @@ int wmain(int argc, wchar_t **argv)
         calls << " [" << utf8(argument) << "]";
     calls << "\nprompt: " << prompt << "\n====\n";
     calls.close();
+    g_planSchema = std::any_of(arguments.begin(), arguments.end(),
+                               [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
     return answerPrompt(mode, prompt);
 }

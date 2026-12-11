@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -74,6 +75,8 @@ Json failure(const std::string &error)
     return {{"conversation_id", "conversation-1"}, {"status", "ERROR"}, {"error", error}, {"finished_reason", "error"}};
 }
 
+bool g_planSchema = false; // the answer asked for is a plan
+
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
     if (mode == "expired") {
@@ -102,6 +105,17 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    // A plan of action, when the answer asked for has one.
+    if (g_planSchema) {
+        if (prompt.find("<feedback>") != std::string::npos)
+            printResult(success(R"({"questions":[],"plan":"# Revised plan\n\nAs you asked."})"));
+        else if (mode == "questions" && prompt.find("The user's answers") == std::string::npos)
+            printResult(success(R"({"questions":["Which database should it use?"],"plan":""})"));
+        else
+            printResult(success(R"({"questions":[],"plan":"# Plan\n\n1. Build the sign-in page.\n2. List the products."})"));
+        return 0;
+    }
 
     if (prompt.find("<feedback>") != std::string::npos)
         printResult(success(R"({"questions":[],"benchmarks":[{"title":"Revised benchmark","metrics":["As you asked"]}]})"));
@@ -189,5 +203,7 @@ int wmain(int argc, wchar_t **argv)
         calls << " [" << utf8(argument) << "]";
     calls << "\napi key: " << (apiKey ? "yes" : "no") << "\nprompt: " << prompt << "\n====\n";
     calls.close();
+    g_planSchema = std::any_of(arguments.begin(), arguments.end(),
+                               [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
     return answerPrompt(mode, prompt);
 }
