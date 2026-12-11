@@ -39,7 +39,8 @@ Everything is saved inside the project, where agents can read it too:
 ```
 
 The list of open folders is kept in `%APPDATA%\AI Assistant Dashboard\session.txt`, and
-the chosen agent in `agent.txt` next to it.
+the chosen agent, each agent's model and whether the agent log is shown in
+`settings.json` next to it.
 
 ## Agents
 
@@ -48,6 +49,17 @@ one in the **Agent** list at the top right; only that one is checked and used, a
 choice is remembered. The app can run the chosen agent's official installer and open its
 sign-in, but only if you choose to. When an agent is ready, **Sign Out...** signs it out
 on this computer.
+
+The **Model** list next to it chooses the model the agent uses; each agent keeps its own
+choice. **Default** leaves it to the agent's own setting. Antigravity lists the models of
+your plan once you are signed in. Claude Code offers Opus, Sonnet and Haiku, the latest
+model of each family. With **Other…** you can type any model id the agent accepts.
+
+**Agent Log** in the toolbar (or View > Agent Log, Ctrl+Shift+L) shows a panel on the
+left with what the agent does while it works: when it starts and with which model, each
+file it reads, what it says, and how it finished. **Show raw output** shows the agent
+program's output exactly as it printed it instead. The log is only for reading: you
+cannot send anything to the agent from it. It starts empty each time the app opens.
 
 Press **Generate...** to get suggestions. The agent may ask questions first. You then
 choose which suggestions to add, or describe what to change. Nothing is saved until you
