@@ -42,6 +42,7 @@ private:
     void WriteTests();
     void RunTests();
     void Implement();
+    void Evaluate();
     void DeleteSelected();
 
     ProjectPage *m_page = nullptr;
@@ -57,5 +58,6 @@ private:
     wxButton *m_writeTests = nullptr;
     wxButton *m_runTests = nullptr;
     wxButton *m_implement = nullptr;
+    wxButton *m_evaluate = nullptr;
     wxButton *m_delete = nullptr;
 };

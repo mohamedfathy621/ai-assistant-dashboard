@@ -318,8 +318,13 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_deleteAll = new wxButton(this, wxID_ANY, "Delete All");
     m_deleteAll->SetName("delete-all-benchmarks");
-    m_up = new wxButton(this, wxID_ANY, "Move Up");
-    m_down = new wxButton(this, wxID_ANY, "Move Down");
+    // Arrows, so that the row of buttons fits beside the plans.
+    m_up = new wxButton(this, wxID_ANY, wxString::FromUTF8("\xE2\x96\xB2"), wxDefaultPosition,
+                        FromDIP(wxSize(34, -1)), 0, wxDefaultValidator, "move-up");
+    m_down = new wxButton(this, wxID_ANY, wxString::FromUTF8("\xE2\x96\xBC"), wxDefaultPosition,
+                          FromDIP(wxSize(34, -1)), 0, wxDefaultValidator, "move-down");
+    m_up->SetToolTip("Move Up");
+    m_down->SetToolTip("Move Down");
     m_generate->SetName("generate-benchmarks");
     m_add->SetName("add-benchmark");
     m_edit->SetName("edit-benchmark");

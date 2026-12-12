@@ -11,6 +11,7 @@
 #include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
+#include "ui/Evaluate.h"
 #include "ui/MainFrame.h"
 #include "ui/PlanDetails.h"
 #include "ui/PlansPanel.h"
@@ -1509,6 +1510,112 @@ bool contains(const std::string &text, const std::string &part)
     return text.find(part) != std::string::npos;
 }
 
+void testEvaluatePlan(const fs::path &dir)
+{
+    const fs::path folder = dir / L"evaluate \x0645 ui";
+    fs::create_directories(folder);
+    std::string shopId, signId;
+    {
+        const core::Project project(folder);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"Shop", {{"Lists products"}, {"Shows prices", true}}},
+                                     {"Sign in", {{"Works", true}}, true}, {"Other", {{"Not in the plan"}}}}});
+        const auto table = file.table({0, 0, 1});
+        shopId = table.benchmarks.at(0).id;
+        signId = table.benchmarks.at(1).id;
+        core::Plan plan{{0, 0, 1}, "", "Shop and sign in", false,
+                        {core::snapshot(table.benchmarks.at(0)), core::snapshot(table.benchmarks.at(1))}, {}, 0, "# P", ""};
+        core::PlanStore(project).save(plan);
+    }
+    const fs::path session = dir / "evaluate-session.txt";
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({folder});
+    frame->ShowPlans(true);
+    auto *plans = frame->GetPlansPanel();
+    auto *page = frame->GetPage(0);
+    plans->Select(0);
+    auto *evaluate = find<wxButton>(plans, "plan-evaluate");
+    CHECK(evaluate && evaluate->IsEnabled());
+
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    const std::string verdicts =
+        R"({"notes":"Prices need a person.","verdicts":[)"
+        R"({"benchmark":")" + shopId + R"(","metric":"Lists products","met":true,"reason":"shop.py lists them."},)"
+        R"({"benchmark":")" + signId + R"(","metric":"Works","met":false,"reason":"No sign-in page."}]})";
+    g_agent.replies = {verdicts};
+    // Cancelled at the start: nothing is asked.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Let Test Agent evaluate the plan \"Shop and sign in\"?");
+        CHECK(ask->GetExtendedMessage().Contains("3 success metrics") &&
+              ask->GetExtendedMessage().Contains("cannot change files or run commands"));
+        return wxID_NO;
+    });
+    click(evaluate);
+    CHECK(g_agent.requests.empty());
+
+    // Reviewed: the differing verdicts are ticked; the user keeps only one.
+    dialogs.Expect(wxID_YES);
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kVerdictsReviewName);
+        auto *list = find<wxDataViewListCtrl>(dialog, "verdicts");
+        CHECK(list && list->GetItemCount() == 2);
+        CHECK(list->GetToggleValue(0, 0) && list->GetToggleValue(1, 0)); // both differ
+        CHECK(list->GetTextValue(0, 1) == "Shop" && list->GetTextValue(0, 3) == "Not met" &&
+              list->GetTextValue(0, 4) == "Met");
+        CHECK(find<wxTextCtrl>(dialog, "verdict-reason")->GetValue() == "shop.py lists them.");
+        auto *notes = find<wxStaticText>(dialog, "evaluate-notes");
+        CHECK(notes && notes->GetLabel().Contains("Prices need a person."));
+        CHECK(notes->GetLabel().Contains("Not judged, so left as they are:") && notes->GetLabel().Contains("Shows prices"));
+        list->SetToggleValue(false, 1, 0); // keep Sign in as it is
+        return wxID_OK;
+    });
+    click(evaluate);
+    CHECK(g_agent.requests.size() == 1);
+    const auto &request = g_agent.requests.at(0);
+    CHECK(request.allowReading && !request.allowWorking && request.folder == page->GetProject().root());
+    CHECK(contains(request.prompt, "\"Lists products\"") && !contains(request.prompt, "Not in the plan"));
+    {
+        const auto &rows = page->GetBenchmarks()->GetTable().benchmarks;
+        CHECK(rows.at(0).metrics.at(0).met && rows.at(0).metrics.at(1).met);
+        CHECK(rows.at(1).metrics.at(0).met && rows.at(1).done); // not applied
+    }
+
+    // Applied when chosen: no longer met clears Done. Cancelled: nothing changes.
+    g_agent.replies = {verdicts, verdicts};
+    dialogs.Expect(wxID_YES);
+    dialogs.Expect(wxID_OK); // the one still differing: Sign in
+    click(evaluate);
+    CHECK(!page->GetBenchmarks()->GetTable().benchmarks.at(1).metrics.at(0).met);
+    CHECK(!page->GetBenchmarks()->GetTable().benchmarks.at(1).done);
+    dialogs.Expect(wxID_YES);
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *list = find<wxDataViewListCtrl>(dialog, "verdicts");
+        CHECK(!list->GetToggleValue(0, 0) && !list->GetToggleValue(1, 0)); // nothing differs now
+        return wxID_CANCEL;
+    });
+    click(evaluate);
+
+    // Not for a version that is done.
+    {
+        core::BenchmarkFile file(page->GetProject());
+        file.save({0, 0, 1}, {false, {{"Done", {{"m", true}}, true, true, true}}});
+    }
+    page->RefreshFromDisk();
+    page->GetBenchmarks()->SetVersionDone(true);
+    plans->Select(0);
+    CHECK(!evaluate->IsEnabled());
+
+    g_agent.state = core::AgentState::NotInstalled;
+    frame->ShowPlans(false);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 void testImplementPlan(const fs::path &dir)
 {
     const fs::path program = core::Git::find();
@@ -1852,6 +1959,7 @@ int main(int argc, char **argv)
     testPlansPanel(dir);
     testVersionControl(dir);
     testImplementPlan(dir);
+    testEvaluatePlan(dir);
     testStopping(dir);
     testUsage(dir);
     removeTree(dir);

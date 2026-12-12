@@ -6,6 +6,7 @@
 #include "ui/AgentBar.h"
 
 #include "ui/BenchmarkPanel.h"
+#include "ui/Evaluate.h"
 #include "ui/FolderTree.h"
 #include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
@@ -289,6 +290,51 @@ bool ProjectPage::WriteTests(const core::Plan &plan)
                                       benchmarks, m_allowReading);
     PlansChanged(); // files may have been written even if the plan was not saved
     return written;
+}
+
+bool ProjectPage::EvaluatePlan(const core::Plan &plan)
+{
+    const wxString title = "Evaluate plan";
+    m_file.refresh();
+    if (!m_file.error().empty() || m_file.table(plan.version).done) {
+        wxMessageDialog(this, "This version is done, or its benchmarks cannot be read, so the plan cannot be "
+                              "evaluated.", title, wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        return false;
+    }
+    const auto benchmarks = core::benchmarksOf(plan, m_file.table(plan.version));
+    if (benchmarks.empty()) {
+        wxMessageDialog(this, "The plan has no benchmarks to evaluate. Add some, or accept the changes in its details.",
+                        title, wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        return false;
+    }
+    const bool applied = ::EvaluatePlan(
+        this, m_agentBar, m_project, PlanRequestFor(plan.version).instructions, plan, benchmarks,
+        [&](const std::vector<core::Verdict> &verdicts) {
+            // The benchmarks as they are now: they may have changed while the agent worked.
+            m_file.refresh();
+            core::BenchmarkTable table = m_file.table(plan.version);
+            if (!m_file.error().empty() || table.done)
+                return wxString("Nothing was changed: the version is done now, or its benchmarks cannot be read.");
+            const std::size_t changed = core::applyVerdicts(table, verdicts);
+            if (changed > 0) {
+                try {
+                    m_file.save(plan.version, table);
+                } catch (const std::exception &error) {
+                    return wxString("Nothing was changed. ") + wxString::FromUTF8(error.what());
+                }
+            }
+            m_agentBar.Report(core::LogKind::Info, "Applied " + std::to_string(changed) + " verdict" +
+                                                       (changed == 1 ? "" : "s") + " for the plan \"" + plan.title +
+                                                       "\".");
+            return wxString();
+        });
+    m_file.refresh();
+    m_benchmarks->Reload();
+    UpdateVersionList();
+    PlansChanged();
+    return applied;
 }
 
 bool ProjectPage::RunTests(const core::Plan &plan)

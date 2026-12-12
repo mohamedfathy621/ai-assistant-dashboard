@@ -66,6 +66,10 @@ public:
     // the user to deal with uncommitted changes. Returns true if the agent
     // worked on it.
     bool ImplementPlan(const core::Plan &plan);
+    // Lets the agent judge which of the plan's metrics are met, from the
+    // project's files, and applies the verdicts the user chooses. Returns true
+    // if any were applied.
+    bool EvaluatePlan(const core::Plan &plan);
     // Turns committing the agent's work with git on or off. Turning it on
     // needs git, and offers to create a repository if there is none. Returns
     // whether it is on afterwards.
