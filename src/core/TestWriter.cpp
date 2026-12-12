@@ -1,5 +1,7 @@
 #include "core/TestWriter.h"
 
+#include "core/FullStack.h"
+
 #include "core/TextFile.h"
 
 #include <nlohmann/json.hpp>
@@ -214,7 +216,8 @@ TestProposal TestWriter::revise(const std::string &feedback, std::stop_token sto
 
 TestProposal TestWriter::ask(const std::string &prompt, std::stop_token stop)
 {
-    const AgentReply reply = m_agent.ask({prompt, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
+    const std::string sent = m_conversation.empty() ? withSharedContext(prompt, m_folder, m_agent.log()) : prompt;
+    const AgentReply reply = m_agent.ask({sent, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
     TestProposal proposal = parse(reply.json, m_benchmarks);
     m_conversation = reply.conversation;
     if (!proposal.questions.empty())

@@ -1,5 +1,7 @@
 #include "core/PlanGenerator.h"
 
+#include "core/FullStack.h"
+
 #include <nlohmann/json.hpp>
 
 using Json = nlohmann::json;
@@ -145,7 +147,8 @@ PlanProposal PlanGenerator::revise(const std::string &feedback, const std::strin
 
 PlanProposal PlanGenerator::ask(const std::string &prompt, std::stop_token stop)
 {
-    const AgentReply reply = m_agent.ask({prompt, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
+    const std::string sent = m_conversation.empty() ? withSharedContext(prompt, m_folder, m_agent.log()) : prompt;
+    const AgentReply reply = m_agent.ask({sent, kSchema, m_conversation, m_folder, m_allowReading, m_model}, stop);
     PlanProposal proposal = parse(reply.json);
     m_conversation = reply.conversation;
     if (!proposal.questions.empty())

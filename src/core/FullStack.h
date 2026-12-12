@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AgentLog.h"
 #include "core/Project.h"
 
 #include <chrono>
@@ -81,5 +82,8 @@ void saveSummary(const Project &part, const std::string &summary, const std::str
 // file is cut to about 20,000 characters. names lists the files included, for
 // the log.
 std::string sharedContext(const std::filesystem::path &folder, std::string *names = nullptr);
+// The first message of a conversation with an agent working in the folder:
+// the shared context, if any, then the prompt. Logs which files were included.
+std::string withSharedContext(const std::string &prompt, const std::filesystem::path &folder, AgentLog *log);
 
 } // namespace core

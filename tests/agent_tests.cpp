@@ -988,6 +988,80 @@ void testFullStack(const fs::path &dir)
     CHECK(contains(core::sharedContext(front), "(This file is missing.)"));
 }
 
+void testSharedContext(const fs::path &fake, const fs::path &dir)
+{
+    const fs::path mode = fake.parent_path() / "mode.txt";
+    const fs::path calls = fake.parent_path() / "calls.txt";
+    const fs::path parent = dir / "shared-context";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const fs::path front = root / "shop-frontend";
+    core::saveSummary(core::Project(root / "shop-backend"), "GET /products lists them.", "");
+    core::AgentLog log;
+    core::ClaudeCode claude({[fake] { return fake; }, fake, {}});
+    claude.setLog(&log);
+    const auto sentOnce = [&] {
+        const std::string sent = core::readTextFile(calls);
+        const auto first = sent.find("<full-stack-project>");
+        return first != std::string::npos && sent.find("<full-stack-project>", first + 1) == std::string::npos &&
+               contains(sent, "GET /products lists them.") && contains(sent, "this-project=\"yes\"");
+    };
+    std::vector<core::Benchmark> benchmarks = {{"Shop", {{"Lists products"}}}};
+    benchmarks.at(0).id = "b-shop";
+    const core::Plan plan{{1, 0, 0}, "", "P", true, {}, {}, 0, "# Plan", ""};
+
+    // In the first message of each kind of work only, with or without reading.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "questions");
+    core::BenchmarkGenerator generator(claude, front, false);
+    generator.start("x", {}, {});
+    generator.answer({{"Who will use the app?", "Me"}}, {});
+    CHECK(sentOnce());
+    core::writeTextFile(mode, "ready");
+    retried([&] { fs::remove(calls); });
+    core::PlanGenerator(claude, front, true).start("x", benchmarks, {});
+    CHECK(sentOnce());
+    retried([&] { fs::remove(calls); });
+    core::TestWriter(claude, front, false).start("x", plan, benchmarks, {});
+    CHECK(sentOnce());
+    retried([&] { fs::remove(calls); });
+    try {
+        core::Evaluator(claude, front).evaluate("x", plan, benchmarks, {});
+    } catch (const core::AgentError &) {
+        // the stand-in's verdicts are for other benchmarks
+    }
+    CHECK(sentOnce());
+    CHECK(std::any_of(log.entries().begin(), log.entries().end(), [](const core::LogEntry &entry) {
+        return entry.text == "Shared with the agent, from the full stack project: AGENTS.md, ../shop-backend/AGENTS.md.";
+    }));
+    // The root gets both parts; a plain project gets nothing.
+    retried([&] { fs::remove(calls); });
+    core::PlanGenerator(claude, root, false).start("x", benchmarks, {});
+    CHECK(contains(core::readTextFile(calls), "root of the full stack project \"Shop\""));
+    retried([&] { fs::remove(calls); });
+    core::PlanGenerator(claude, parent, false).start("x", benchmarks, {});
+    CHECK(!contains(core::readTextFile(calls), "<full-stack-project>"));
+
+    // Implementing: in the first message, with the rule to change this part only.
+    ScriptedAgent agent;
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"summary":"","problem":"","metrics":[{"metric":"Works","met":true,"how":"x"}]})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"summary":"","problem":"","metrics":[{"metric":"Also","met":true,"how":"x"}]})");
+    });
+    const core::Project project(front);
+    core::BenchmarkFile file(project);
+    file.save({1, 0, 0}, {false, {{"One", {{"Works"}}}, {"Two", {{"Also"}}}}});
+    core::Plan all{{1, 0, 0}, "", "All", true, {}, {}, 0, "# All", ""};
+    core::ImplementOptions options{"", "", false};
+    const auto steps = core::Implementer(agent, project, all, options).run({});
+    CHECK(steps.size() == 2 && agent.requests.size() == 2);
+    CHECK(contains(agent.requests.at(0).prompt, "Any change you make belongs in this frontend only."));
+    CHECK(!contains(agent.requests.at(1).prompt, "<full-stack-project>"));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -1064,6 +1138,7 @@ int wmain(int, wchar_t **argv)
     testSetup(fake, dir);
     testGenerating(fake, dir);
     testWritingTests(fake, dir);
+    testSharedContext(fake, dir);
 
     fs::create_directories(dir / "fake-agy");
     const fs::path agy = dir / "fake-agy" / "agy.exe";

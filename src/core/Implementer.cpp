@@ -1,5 +1,6 @@
 #include "core/Implementer.h"
 
+#include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Process.h"
 
@@ -243,6 +244,8 @@ ImplementStep Implementer::implement(const Benchmark &benchmark, const std::vect
         if (step.appFilesRestored && log)
             log->write(LogKind::Error, "The agent changed the app's own files in .ai-dashboard; they were put back.");
     };
+    if (m_conversation.empty())
+        prompt = withSharedContext(prompt, m_project.root(), log);
     AgentRequest request{prompt, kSchema, m_conversation, m_project.root(), true, m_options.model};
     request.allowWorking = true;
     request.timeLimit = m_options.timeLimit;

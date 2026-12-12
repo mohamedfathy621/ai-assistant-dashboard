@@ -1,5 +1,7 @@
 #include "core/Evaluator.h"
 
+#include "core/FullStack.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -69,7 +71,8 @@ Evaluation Evaluator::evaluate(const std::string &instructions, const Plan &plan
     if (const std::string context = trimmed(instructions); !context.empty())
         prompt += "\n<instructions>\n" + context + "\n</instructions>\n";
 
-    const AgentReply reply = m_agent.ask({prompt, kSchema, "", m_folder, true, m_model}, stop);
+    const AgentReply reply =
+        m_agent.ask({withSharedContext(prompt, m_folder, m_agent.log()), kSchema, "", m_folder, true, m_model}, stop);
     std::vector<Verdict> found;
     Evaluation evaluation;
     try {

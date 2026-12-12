@@ -1693,6 +1693,8 @@ void testImplementPlan(const fs::path &dir)
     dialogs.Expect([](wxDialog *dialog) {
         auto *summary = dynamic_cast<wxMessageDialog *>(dialog);
         CHECK(summary && summary->GetMessage().Contains("is fully implemented"));
+        if (summary && !summary->GetMessage().Contains("is fully implemented")) // to find out why, if it happens
+            std::cerr << summary->GetMessage().utf8_string() << "\n" << summary->GetExtendedMessage().utf8_string() << "\n";
         CHECK(summary->GetExtendedMessage().Contains("Shop: Implemented, committed as "));
         CHECK(summary->GetExtendedMessage().Contains("    Listed them."));
         CHECK(summary->GetExtendedMessage().Contains("Done is not marked"));

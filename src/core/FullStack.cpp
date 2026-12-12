@@ -337,6 +337,17 @@ void saveSummary(const Project &part, const std::string &summary, const std::str
     writeJson(part.settingsFile(), json);
 }
 
+std::string withSharedContext(const std::string &prompt, const fs::path &folder, AgentLog *log)
+{
+    std::string names;
+    const std::string context = sharedContext(folder, &names);
+    if (context.empty())
+        return prompt;
+    if (log)
+        log->write(LogKind::Info, "Shared with the agent, from the full stack project: " + names + ".");
+    return context + "\n" + prompt;
+}
+
 std::string sharedContext(const fs::path &folder, std::string *names)
 {
     const Project project(folder);
