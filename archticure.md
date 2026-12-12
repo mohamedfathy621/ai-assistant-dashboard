@@ -88,13 +88,23 @@ V-1.0.5
 
 v-1.0.6
 
-2- the user should be able to choose a plan for the agent to implement
+1- the user should be able to choose a plan for the agent to implement
 
-3- implementing a plan gives the agent permission to read the project files he needs and starts working on the said plan
+2- implementing a plan gives the agent permission to read the project files he needs and starts working on the said plan
 
-4- before implementing a plan the agent should consider the bench marks and determine two things , if the plan actually corrsobonds to the bench marks and an optional choice to read the project files and determine which bench marks are already done if all things is in order the agent should start implementing the bench marks
+3- before implementing a plan the agent should consider which bench marks are already met and implement the still needed bench marks , an optional test run to check which bench marks are met is prompted to the user before implementation , if all bench marks are met for a specific plan the plan cannot be implemented
 
-5- during implementation the agent should mark it's bench mark it finished as done when it meets all the success metrics
+4- the user can have the option to use version control using git for this project
+
+5- if version control is enabled for a project each bench mark fully implemented by the agent should be commited by the agent
+
+6- if version control is enabled marking a version as done tags the latest commit with this version
+
+7- when implementing a plan the agent can run commands
+
+8- a plan is fully implemented when the agent has met the success metrics of every bench mark in the plan
+
+9- if version control is enabled the app asks the user to handle uncommitted changes before implementing anything
 
 V-1.1.0
 8- should contain a linked projects option for full stack projects
