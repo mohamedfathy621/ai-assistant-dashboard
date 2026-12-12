@@ -106,6 +106,12 @@ v-1.0.6
 
 9- if version control is enabled the app asks the user to handle uncommitted changes before implementing anything
 
+V-1.0.7
+
+1- benchmark section should have a delete all button
+
+2- plan panel should have agent evaluate which launches an agent to evalute what bench marks are met for this plan
+
 V-1.1.0
 8- should contain a linked projects option for full stack projects
 
