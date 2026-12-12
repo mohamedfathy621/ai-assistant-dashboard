@@ -1,5 +1,6 @@
 #include "check.h"
 #include "core/Agent.h"
+#include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Plans.h"
 #include "core/Process.h"
@@ -12,6 +13,8 @@
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
 #include "ui/Evaluate.h"
+#include "ui/FullStackBar.h"
+#include "ui/NewFullStack.h"
 #include "ui/MainFrame.h"
 #include "ui/PlanDetails.h"
 #include "ui/PlansPanel.h"
@@ -1758,6 +1761,185 @@ void testImplementPlan(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+std::size_t pageOf(MainFrame *frame, const fs::path &folder)
+{
+    for (std::size_t i = 0; i < frame->GetTabs()->GetPageCount(); ++i) {
+        if (frame->GetPage(i)->GetProject().isSameFolder(folder))
+            return i;
+    }
+    return wxNOT_FOUND;
+}
+
+void testFullStack(const fs::path &dir)
+{
+    const fs::path stacks = dir / L"stacks \x0645";
+    fs::create_directories(stacks);
+    const fs::path session = dir / "full-stack-session.txt";
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+
+    // Creating: the title gives the folders, shown before anything is made.
+    dialogs.Expect([&](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kNewFullStackName);
+        auto *title = find<wxTextCtrl>(dialog, "full-stack-title");
+        auto *create = find<wxButton>(dialog, "create-full-stack");
+        auto *preview = find<wxStaticText>(dialog, "full-stack-preview");
+        CHECK(!create->IsEnabled() && preview->GetLabel().Contains("Type a title"));
+        find<wxTextCtrl>(dialog, "full-stack-location")->SetValue(stacks.wstring());
+        title->SetValue("a|b");
+        CHECK(!create->IsEnabled() && preview->GetLabel().Contains("cannot contain"));
+        title->SetValue(" My Shop ");
+        CHECK(create->IsEnabled() && preview->GetLabel().Contains("my-shop-frontend and my-shop-backend"));
+        CHECK(preview->GetLabel().Contains(wxString((stacks / "My Shop").wstring())));
+        return wxID_OK;
+    });
+    click(find<wxButton>(frame, "new-full-stack-button"));
+    const fs::path root = stacks / "My Shop";
+    const fs::path front = root / "my-shop-frontend", back = root / "my-shop-backend";
+    CHECK(fs::exists(core::agentsFile(front)) && fs::exists(core::agentsFile(back)));
+    // A tab for the root and one for each part; the root is shown.
+    CHECK(frame->GetTabs()->GetPageCount() == 3);
+    CHECK(frame->GetTabs()->GetPageText(0) == "My Shop" && frame->GetTabs()->GetPageText(1) == "my-shop-frontend" &&
+          frame->GetTabs()->GetPageText(2) == "my-shop-backend");
+    CHECK(frame->GetTabs()->GetSelection() == 0);
+    // Always a new folder: the same title is refused.
+    dialogs.Expect([&](wxDialog *dialog) {
+        CHECK(find<wxTextCtrl>(dialog, "full-stack-location")->GetValue() == stacks.wstring()); // next to it
+        find<wxTextCtrl>(dialog, "full-stack-title")->SetValue("My Shop");
+        CHECK(!find<wxButton>(dialog, "create-full-stack")->IsEnabled());
+        CHECK(find<wxStaticText>(dialog, "full-stack-preview")->GetLabel().Contains("already there"));
+        return wxID_CANCEL;
+    });
+    click(find<wxButton>(frame, "new-full-stack-button"));
+    CHECK(frame->GetTabs()->GetPageCount() == 3);
+
+    // The bars: the root opens the parts, a part opens the other.
+    auto *rootBar = frame->GetPage(0)->GetFullStackBar();
+    CHECK(rootBar && rootBar->GetStatus().Contains("Full stack project") && rootBar->GetPartName().empty());
+    auto *frontBar = frame->GetPage(1)->GetFullStackBar();
+    CHECK(frontBar && frontBar->GetStatus().Contains("The summary for the backend is not written yet."));
+    CHECK(frontBar->GetStatus().StartsWith("Frontend of"));
+    click(find<wxButton>(frame->GetPage(1), "open-other-part"));
+    CHECK(waitFor([&] { return frame->GetTabs()->GetSelection() == 2; }));
+    frame->GetTabs()->DeletePage(1);
+    CHECK(frame->GetTabs()->GetPageCount() == 2);
+    click(find<wxButton>(frame->GetPage(0), "open-frontend"));
+    CHECK(waitFor([&] { return frame->GetTabs()->GetPageCount() == 3; }));
+    CHECK(pageOf(frame, front) != static_cast<std::size_t>(wxNOT_FOUND));
+    // The root again: nothing opened twice.
+    frame->OpenFolders({root});
+    CHECK(frame->GetTabs()->GetPageCount() == 3 && frame->GetTabs()->GetSelection() == 0);
+    CHECK(!find<wxButton>(frame->GetPage(0), "update-summary"));
+
+    // The backend's summary: drafted by the agent, then reviewed and saved.
+    auto *backPage = frame->GetPage(pageOf(frame, back));
+    auto *backBar = backPage->GetFullStackBar();
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"partSummary":"## API\n\n- `GET /products`"})"};
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kSummaryEditorName);
+        CHECK(find<wxTextCtrl>(dialog, "summary-text")->GetValue().empty());
+        CHECK(!find<wxStaticText>(dialog, "summary-drafted"));
+        find<wxTextCtrl>(dialog, "summary-request")->SetValue("Mention sign-in");
+        return kDraftSummaryId;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxTextCtrl>(dialog, "summary-text")->GetValue() == "### API\n\n- `GET /products`");
+        CHECK(find<wxTextCtrl>(dialog, "summary-request")->GetValue() == "Mention sign-in");
+        CHECK(find<wxStaticText>(dialog, "summary-drafted"));
+        find<wxTextCtrl>(dialog, "summary-text")->SetValue("### API\n\n- `GET /products` lists them.");
+        return wxID_OK;
+    });
+    click(find<wxButton>(backPage, "update-summary"));
+    CHECK(g_agent.requests.size() == 1);
+    if (!g_agent.requests.empty()) {
+        const core::AgentRequest &request = g_agent.requests.back();
+        CHECK(request.allowReading && !request.allowWorking && request.folder == back);
+        CHECK(contains(request.prompt, "Mention sign-in") && contains(request.prompt, "every endpoint"));
+    }
+    CHECK(core::summaryOf(core::readTextFile(core::agentsFile(back))) == "### API\n\n- `GET /products` lists them.");
+    CHECK(backBar->GetStatus().Contains("Summary for the frontend updated just now"));
+    if (!core::Git::find().empty()) {
+        CHECK(waitFor([&] { return !backBar->IsCounting(); }));
+        CHECK(backBar->GetStatus().EndsWith("updated just now, 0 commits since."));
+    }
+    // Unchanged: closed without asking; changed: asks first.
+    dialogs.Expect(wxID_CANCEL);
+    CHECK(!backBar->EditSummary(false));
+    dialogs.Expect([](wxDialog *dialog) {
+        find<wxTextCtrl>(dialog, "summary-text")->SetValue("Other");
+        return wxID_CANCEL;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Discard this summary?");
+        return wxID_YES;
+    });
+    CHECK(!backBar->EditSummary(false));
+    // The frontend's agents now get it.
+    CHECK(contains(core::sharedContext(front), "`GET /products` lists them."));
+
+    // After implementing in a part: an offer to update its summary.
+    auto *frontPage = frame->GetPage(pageOf(frame, front));
+    {
+        const core::Project project(front);
+        project.setVersionControl(false);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"Shop page", {{"Shows products"}}}}});
+        core::Plan plan{{0, 0, 1}, "", "Shop page", true, {}, {}, 0, "# Plan", ""};
+        core::acceptChanges(plan, file.table({0, 0, 1}));
+        core::PlanStore(project).save(plan);
+    }
+    frontPage->RefreshFromDisk();
+    check(find<wxCheckBox>(frontPage, "version-control"), false);
+    const auto implement = [&](bool draft) {
+        core::BenchmarkFile file(frontPage->GetProject());
+        auto table = file.table({0, 0, 1});
+        table.benchmarks.at(0).setMet(0, false);
+        file.save({0, 0, 1}, table);
+        frontPage->RefreshFromDisk();
+        g_agent.requests.clear();
+        g_agent.replies = {R"({"summary":"Done.","problem":"","metrics":[{"metric":"Shows products","met":true,"how":"x"}]})"};
+        if (draft)
+            g_agent.replies.push_back(R"({"partSummary":"Shows `GET /products`."})");
+        dialogs.Expect(wxID_YES); // implement
+        dialogs.Expect(wxID_OK);  // what was done
+        dialogs.Expect([draft](wxDialog *dialog) {
+            auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+            CHECK(ask && ask->GetMessage() == "Update the frontend's summary for the backend?");
+            return draft ? wxID_YES : wxID_NO;
+        });
+        if (draft) {
+            dialogs.Expect([](wxDialog *dialog) {
+                CHECK(find<wxTextCtrl>(dialog, "summary-text")->GetValue() == "Shows `GET /products`.");
+                return wxID_OK;
+            });
+        }
+        frontPage->ImplementPlan(core::PlanStore(frontPage->GetProject()).plans().at(0));
+    };
+    implement(false);
+    CHECK(g_agent.requests.size() == 1 && contains(g_agent.requests.at(0).prompt, "<full-stack-project>"));
+    CHECK(core::summaryOf(core::readTextFile(core::agentsFile(front))).empty());
+    implement(true);
+    CHECK(g_agent.requests.size() == 2 && g_agent.requests.at(1).folder == front);
+    CHECK(core::summaryOf(core::readTextFile(core::agentsFile(front))) == "Shows `GET /products`.");
+    CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("Summary for the backend updated just now"));
+
+    // Reopened as they were, without opening the parts twice.
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    frame = newFrame(session);
+    frame->Show();
+    frame->RestoreSession();
+    CHECK(frame->GetTabs()->GetPageCount() == 3);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    g_agent.state = core::AgentState::NotInstalled;
+    CHECK(dialogs.AllUsed());
+}
+
 // Runs the action once the test agent is working, from the work's own loop. A
 // timer, because events posted again and again would keep that loop from ending.
 void whenWorking(std::function<void()> action)
@@ -1962,6 +2144,7 @@ int main(int argc, char **argv)
     testVersionControl(dir);
     testImplementPlan(dir);
     testEvaluatePlan(dir);
+    testFullStack(dir);
     testStopping(dir);
     testUsage(dir);
     removeTree(dir);

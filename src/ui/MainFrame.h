@@ -35,6 +35,7 @@ public:
 
     void RestoreSession();
     // Opens one tab per folder. A folder that is already open is selected instead.
+    // The root of a full stack project opens with a tab for each of its parts.
     void OpenFolders(const std::vector<std::filesystem::path> &folders);
 
     wxAuiNotebook *GetTabs() const { return m_tabs; }
@@ -61,6 +62,8 @@ private:
     std::vector<std::filesystem::path> AddTabs(const std::vector<std::filesystem::path> &folders);
     void ReportMissing(const std::vector<std::filesystem::path> &missing);
     void ChooseFolders();
+    // Asks for a title and creates a new full stack project, then opens it.
+    void NewFullStack();
     void CloseCurrentTab();
     void OnTabClosed();
     void OnCloseWindow(wxCloseEvent &event);
@@ -71,6 +74,7 @@ private:
     std::filesystem::path m_sessionFile;
     core::SettingsFile m_settings;
     wxButton *m_openButton = nullptr;
+    wxButton *m_newFullStackButton = nullptr;
     wxToggleButton *m_logButton = nullptr;
     wxToggleButton *m_plansButton = nullptr;
     std::function<void()> m_stopWork; // set while an agent works

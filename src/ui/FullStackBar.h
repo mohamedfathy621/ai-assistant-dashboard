@@ -1,0 +1,63 @@
+#pragma once
+
+#include "core/FullStack.h"
+#include "core/Project.h"
+
+#include <wx/panel.h>
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <thread>
+
+class AgentBar;
+class wxStaticText;
+
+// The summary editor's name, for the tests.
+inline constexpr const char *kSummaryEditorName = "summary-editor";
+// What the summary editor's Draft button ends it with.
+inline constexpr int kDraftSummaryId = wxID_HIGHEST + 1;
+
+// A bar at the top of a full stack project's tabs. On a part: how old its
+// summary for the other part is, a way to update it, and a way to open the
+// other part. On the root: ways to open the parts.
+class FullStackBar : public wxPanel
+{
+public:
+    using OpenFolder = std::function<void(const std::filesystem::path &)>;
+
+    // nullptr if the project is neither the root nor a part of a full stack project.
+    static FullStackBar *Create(wxWindow *parent, const core::Project &project, AgentBar &agentBar,
+                                OpenFolder openFolder);
+    ~FullStackBar() override;
+
+    // Shows the summary's age again. With git, the commits made since are
+    // counted in the background.
+    void Reload();
+    bool IsCounting() const { return m_counting; }
+    wxString GetStatus() const;
+    // On a part: lets the user write or update its summary, drafted by the
+    // agent first if draft is true, and saves it after the user's review.
+    // Returns true if it was saved.
+    bool EditSummary(bool draft);
+    // "frontend" or "backend", or empty on the root.
+    wxString GetPartName() const;
+    wxString GetOtherPartName() const;
+
+private:
+    FullStackBar(wxWindow *parent, const core::Project &project, AgentBar &agentBar, OpenFolder openFolder,
+                 std::optional<core::FullStack> stack, std::optional<core::PartOf> part);
+    void CountCommits(const std::string &since);
+
+    core::Project m_project;
+    AgentBar &m_agentBar;
+    OpenFolder m_openFolder;
+    std::optional<core::FullStack> m_stack; // on the root
+    std::optional<core::PartOf> m_part;     // on a part
+    wxStaticText *m_status = nullptr;
+    wxString m_text;     // the status without the commits since
+    wxString m_commits;  // ", 3 commits since", once counted
+    bool m_counting = false;
+    int m_generation = 0; // of the latest count; earlier ones are ignored
+    std::jthread m_counter; // counts the commits; stopped and joined before the bar goes
+};

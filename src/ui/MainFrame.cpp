@@ -1,9 +1,11 @@
 #include "ui/MainFrame.h"
 
+#include "core/FullStack.h"
 #include "core/Session.h"
 #include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
+#include "ui/NewFullStack.h"
 #include "ui/PlansPanel.h"
 #include "ui/UsagePanel.h"
 #include "ui/ProjectPage.h"
@@ -11,6 +13,7 @@
 #include <wx/aui/tabart.h>
 #include <wx/dirdlg.h>
 #include <wx/splitter.h>
+#include <wx/stdpaths.h>
 #include <wx/tglbtn.h>
 #include <wx/wupdlock.h>
 #include <wx/wx.h>
@@ -21,7 +24,7 @@
 namespace fs = std::filesystem;
 
 namespace {
-enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE, ID_SHOW_LOG, ID_SHOW_PLANS };
+enum { ID_CLOSE_TAB = wxID_HIGHEST + 1, ID_LOAD_FILE, ID_SHOW_LOG, ID_SHOW_PLANS, ID_NEW_FULL_STACK };
 }
 
 MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs::path settingsFile,
@@ -36,6 +39,9 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
 
     auto *toolbar = new wxPanel(content);
     m_openButton = new wxButton(toolbar, wxID_OPEN, "Open Folders...");
+    m_newFullStackButton = new wxButton(toolbar, ID_NEW_FULL_STACK, "New Full Stack Project...", wxDefaultPosition,
+                                        wxDefaultSize, 0, wxDefaultValidator, "new-full-stack-button");
+    m_newFullStackButton->SetToolTip("Create a new project with a frontend and a backend (Ctrl+Shift+N)");
     m_logButton = new wxToggleButton(toolbar, wxID_ANY, "Agent Log", wxDefaultPosition, wxDefaultSize, 0,
                                      wxDefaultValidator, "log-toggle");
     m_logButton->SetToolTip("Show or hide what the agents do while they work (Ctrl+Shift+L)");
@@ -44,6 +50,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     m_plansButton->SetToolTip("Show or hide the plans saved for this project (Ctrl+Shift+P)");
     auto *toolbarSizer = new wxBoxSizer(wxHORIZONTAL);
     toolbarSizer->Add(m_openButton, wxSizerFlags().Border(wxALL, FromDIP(8)));
+    toolbarSizer->Add(m_newFullStackButton, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(8)));
     toolbarSizer->Add(m_logButton, wxSizerFlags().CenterVertical());
     toolbarSizer->Add(m_plansButton, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(8)));
     m_agentBar = new AgentBar(toolbar, std::move(agents), m_settings);
@@ -76,7 +83,9 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     auto *title = new wxStaticText(m_welcome, wxID_ANY, "No folders open");
     title->SetFont(title->GetFont().Scaled(1.6f).Bold());
     auto *hint = new wxStaticText(m_welcome, wxID_ANY,
-                                  "Press Open Folders to begin. You can select several folders at once.");
+                                  "Press Open Folders to begin. You can select several folders at once.\n"
+                                  "To start a project with a frontend and a backend, press New Full Stack Project.",
+                                  wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
     auto *welcomeSizer = new wxBoxSizer(wxVERTICAL);
     welcomeSizer->AddStretchSpacer();
     welcomeSizer->Add(title, wxSizerFlags().Center().Border(wxALL, FromDIP(6)));
@@ -104,6 +113,7 @@ MainFrame::MainFrame(fs::path sessionFile, std::vector<core::Agent *> agents, fs
     content->SetSizer(sizer);
 
     Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { NewFullStack(); }, ID_NEW_FULL_STACK);
     m_logButton->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); });
     m_plansButton->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &event) { ShowPlans(event.IsChecked()); });
     m_tabs->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent &event) {
@@ -158,6 +168,7 @@ void MainFrame::EnableAllButLog(bool enable)
 {
     m_main->Enable(enable);
     m_openButton->Enable(enable);
+    m_newFullStackButton->Enable(enable);
     m_agentBar->Enable(enable);
     // The File menu acts on the projects; View only shows or hides the log.
     for (wxMenuItem *item : GetMenuBar()->GetMenu(0)->GetMenuItems()) {
@@ -232,6 +243,8 @@ void MainFrame::CreateMenus()
 {
     auto *file = new wxMenu;
     file->Append(wxID_OPEN, "&Open Folders...\tCtrl+O");
+    file->Append(ID_NEW_FULL_STACK, "&New Full Stack Project...\tCtrl+Shift+N",
+                 "Create a new project with a frontend and a backend, each with its own folder");
     file->AppendSeparator();
     file->Append(ID_LOAD_FILE, "&Load Instructions from File...\tCtrl+L");
     file->Append(wxID_SAVE, "&Save Instructions\tCtrl+S");
@@ -252,6 +265,7 @@ void MainFrame::CreateMenus()
     Bind(wxEVT_MENU, [this](wxCommandEvent &event) { ShowLog(event.IsChecked()); }, ID_SHOW_LOG);
     Bind(wxEVT_MENU, [this](wxCommandEvent &event) { ShowPlans(event.IsChecked()); }, ID_SHOW_PLANS);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { ChooseFolders(); }, wxID_OPEN);
+    Bind(wxEVT_MENU, [this](wxCommandEvent &) { NewFullStack(); }, ID_NEW_FULL_STACK);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->ChooseFile(); }, ID_LOAD_FILE);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { GetCurrentPage()->GetEditor()->Save(); }, wxID_SAVE);
     Bind(wxEVT_MENU, [this](wxCommandEvent &) { CloseCurrentTab(); }, ID_CLOSE_TAB);
@@ -295,9 +309,46 @@ void MainFrame::ChooseFolders()
     OpenFolders(folders);
 }
 
+void MainFrame::NewFullStack()
+{
+    // Next to the current project, or else in Documents.
+    fs::path location;
+    if (const auto *page = GetCurrentPage()) {
+        location = page->GetProject().root().parent_path();
+        std::error_code ec;
+        if (core::fullStackOf(core::Project(location)))
+            location = location.parent_path(); // not inside another full stack project
+        if (!fs::is_directory(location, ec))
+            location.clear();
+    }
+    if (location.empty())
+        location = wxStandardPaths::Get().GetDocumentsDir().ToStdWstring();
+    if (const auto root = NewFullStackProject(this, location))
+        OpenFolders({*root});
+}
+
 void MainFrame::OpenFolders(const std::vector<fs::path> &folders)
 {
-    const auto missing = AddTabs(folders);
+    std::vector<fs::path> tabs;
+    for (const fs::path &folder : folders) {
+        tabs.push_back(folder);
+        std::error_code ec;
+        if (!fs::is_directory(folder, ec))
+            continue;
+        const core::Project project(folder);
+        if (const auto stack = core::fullStackOf(project)) {
+            tabs.push_back(core::partPath(project, *stack, core::Part::Frontend));
+            tabs.push_back(core::partPath(project, *stack, core::Part::Backend));
+        }
+    }
+    const auto missing = AddTabs(tabs);
+    // The last folder asked for, rather than its parts.
+    if (!folders.empty()) {
+        for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i) {
+            if (GetPage(i)->GetProject().isSameFolder(folders.back()))
+                m_tabs->SetSelection(i);
+        }
+    }
     SaveSession();
     ReportMissing(missing);
 }
@@ -328,6 +379,8 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
             if (position != wxNOT_FOUND)
                 m_tabs->SetPageText(position, changed->GetTitle());
         });
+        // Later, so that the page is not deleted or changed while its button is pressed.
+        page->SetOnOpenFolder([this](const fs::path &other) { CallAfter([this, other] { OpenFolders({other}); }); });
         page->SetOnPlansChanged([this, page] {
             if (m_plansPanel->GetPage() == page)
                 m_plansPanel->Reload();

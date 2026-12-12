@@ -6,12 +6,14 @@
 
 #include <wx/panel.h>
 
+#include <filesystem>
 #include <functional>
 #include <vector>
 
 class AgentBar;
 struct PlanRequest;
 class BenchmarkPanel;
+class FullStackBar;
 class InstructionsEditor;
 class wxButton;
 class wxCheckBox;
@@ -30,6 +32,13 @@ public:
     const core::BenchmarkFile &GetBenchmarkFile() const { return m_file; }
     // Called when the plans, or the benchmarks they are for, may have changed.
     void SetOnPlansChanged(std::function<void()> onPlansChanged) { m_onPlansChanged = std::move(onPlansChanged); }
+    // Called to open another folder in a tab, such as the other part of a full stack project.
+    void SetOnOpenFolder(std::function<void(const std::filesystem::path &)> onOpenFolder)
+    {
+        m_onOpenFolder = std::move(onOpenFolder);
+    }
+    // nullptr unless the project is the root or a part of a full stack project.
+    FullStackBar *GetFullStackBar() const { return m_fullStack; }
     InstructionsEditor *GetEditor() const { return m_editor; }
     BenchmarkPanel *GetBenchmarks() const { return m_benchmarks; }
     // The tab title, marked with * while there is unsaved text.
@@ -95,6 +104,7 @@ private:
     bool m_allowReading = false;
     std::function<void(ProjectPage *)> m_onTitleChanged;
     std::function<void()> m_onPlansChanged;
+    std::function<void(const std::filesystem::path &)> m_onOpenFolder;
     std::vector<core::Version> m_versions;
     core::Version m_version;
 
@@ -104,5 +114,6 @@ private:
     wxCheckBox *m_versionControl = nullptr;
     wxStaticText *m_progress = nullptr;
     InstructionsEditor *m_editor = nullptr;
+    FullStackBar *m_fullStack = nullptr;
     BenchmarkPanel *m_benchmarks = nullptr;
 };

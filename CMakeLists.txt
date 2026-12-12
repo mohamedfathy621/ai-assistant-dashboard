@@ -42,10 +42,12 @@ add_library(dashboard_ui STATIC
     src/ui/BenchmarkPanel.cpp
     src/ui/Evaluate.cpp
     src/ui/FolderTree.cpp
+    src/ui/FullStackBar.cpp
     src/ui/GenerateBenchmarks.cpp
     src/ui/GeneratePlan.cpp
     src/ui/InstructionsEditor.cpp
     src/ui/LogPanel.cpp
+    src/ui/NewFullStack.cpp
     src/ui/PlanDetails.cpp
     src/ui/PlansPanel.cpp
     src/ui/UsagePanel.cpp

@@ -8,6 +8,7 @@
 #include "ui/BenchmarkPanel.h"
 #include "ui/Evaluate.h"
 #include "ui/FolderTree.h"
+#include "ui/FullStackBar.h"
 #include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
@@ -33,6 +34,12 @@ ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agen
     splitter->SplitVertically(tree, CreateVersionPane(splitter), FromDIP(240));
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
+    m_fullStack = FullStackBar::Create(this, m_project, agentBar, [this](const std::filesystem::path &folder) {
+        if (m_onOpenFolder)
+            m_onOpenFolder(folder);
+    });
+    if (m_fullStack)
+        sizer->Add(m_fullStack, wxSizerFlags().Expand());
     sizer->Add(splitter, wxSizerFlags(1).Expand());
     SetSizer(sizer);
 
@@ -174,6 +181,8 @@ void ProjectPage::RefreshFromDisk()
         UpdateVersionList();
     }
     PlansChanged(); // their files may have changed too
+    if (m_fullStack)
+        m_fullStack->Reload(); // the summary may have changed too
 }
 
 void ProjectPage::Generate()
@@ -657,6 +666,20 @@ bool ProjectPage::ImplementPlan(const core::Plan &plan)
                             title, wxOK | (finished ? wxICON_INFORMATION : wxICON_WARNING));
     summary.SetExtendedMessage(report);
     summary.ShowModal();
+
+    // The other part relies on this one's summary.
+    if (!steps.empty() && m_fullStack && !m_fullStack->GetPartName().empty()) {
+        const wxString part = m_fullStack->GetPartName();
+        const wxString other = m_fullStack->GetOtherPartName();
+        wxMessageDialog ask(this, "Update the " + part + "'s summary for the " + other + "?", title,
+                            wxYES_NO | wxICON_QUESTION);
+        ask.SetExtendedMessage(Utf8(agent.name()) + " can read the " + part + " again and draft its summary in "
+                               "AGENTS.md, so that agents working on the " + other + " know what changed. You review "
+                               "it before it is saved.");
+        ask.SetYesNoLabels("Draft Summary", "Not Now");
+        if (ask.ShowModal() == wxID_YES)
+            m_fullStack->EditSummary(true);
+    }
     return !steps.empty();
 }
 

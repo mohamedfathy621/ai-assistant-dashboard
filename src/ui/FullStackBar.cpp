@@ -1,0 +1,324 @@
+#include "ui/FullStackBar.h"
+
+#include "core/Git.h"
+#include "core/SummaryWriter.h"
+#include "core/TextFile.h"
+#include "ui/AgentBar.h"
+#include "ui/AgentSteps.h"
+#include "ui/WorkDialog.h"
+
+#include <wx/wx.h>
+
+#include <chrono>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+wxString Utf8(const std::string &text)
+{
+    return wxString::FromUTF8(text);
+}
+
+fs::path PathOf(const std::string &utf8)
+{
+    return fs::path(std::u8string(utf8.begin(), utf8.end()));
+}
+
+wxString LowerCase(const wxString &text)
+{
+    return wxString(text).MakeLower();
+}
+
+wxString Plural(long long count, const wxString &word)
+{
+    return wxString::Format("%lld %s%s", count, word, count == 1 ? "" : "s");
+}
+
+wxString Age(std::chrono::system_clock::time_point when)
+{
+    using namespace std::chrono;
+    const long long minutes = duration_cast<std::chrono::minutes>(system_clock::now() - when).count();
+    if (minutes < 1)
+        return "just now";
+    if (minutes < 60)
+        return Plural(minutes, "minute") + " ago";
+    if (minutes < 60 * 24)
+        return Plural(minutes / 60, "hour") + " ago";
+    return Plural(minutes / (60 * 24), "day") + " ago";
+}
+
+std::string CurrentSummary(const core::Project &project)
+{
+    try {
+        return core::summaryOf(core::readTextFile(core::agentsFile(project.root())));
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+class SummaryDialog : public wxDialog
+{
+public:
+    SummaryDialog(wxWindow *parent, const wxString &self, const wxString &other, const wxString &agent,
+                  const wxString &summary, const wxString &request, bool drafted)
+        : wxDialog(parent, wxID_ANY, "Summary of the " + self, wxDefaultPosition, wxDefaultSize,
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER, kSummaryEditorName)
+    {
+        auto *intro = new wxStaticText(
+            this, wxID_ANY,
+            "What the " + other + " needs to know about the " + self + ": what it does, its API or interfaces, data "
+                "models and conventions. It is saved in the " + self + "'s AGENTS.md, which agents working on either "
+                "part receive. Nothing is saved until you press Save.");
+        intro->Wrap(FromDIP(640));
+        m_summary = new wxTextCtrl(this, wxID_ANY, summary, wxDefaultPosition, FromDIP(wxSize(660, 320)),
+                                   wxTE_MULTILINE | wxTE_RICH2, wxDefaultValidator, "summary-text");
+        m_request = new wxTextCtrl(this, wxID_ANY, request, wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator,
+                                   "summary-request");
+        m_request->SetHint("What the agent should include, if anything in particular");
+        auto *draft = new wxButton(this, kDraftSummaryId, "Draft with " + agent, wxDefaultPosition, wxDefaultSize, 0,
+                                   wxDefaultValidator, "draft-summary");
+        draft->SetToolTip(agent + " reads the " + self + "'s files, but not the " + other +
+                          "'s, and writes the summary for you to review. What it reads is sent to its provider. It "
+                          "cannot change files or run commands.");
+        auto *drafting = new wxBoxSizer(wxHORIZONTAL);
+        drafting->Add(m_request, wxSizerFlags(1).CenterVertical().Border(wxRIGHT, FromDIP(6)));
+        drafting->Add(draft, wxSizerFlags().CenterVertical());
+
+        auto *buttons = new wxBoxSizer(wxHORIZONTAL);
+        buttons->AddStretchSpacer();
+        buttons->Add(new wxButton(this, wxID_OK, "Save", wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator,
+                                  "save-summary"),
+                     wxSizerFlags().Border(wxRIGHT, FromDIP(6)));
+        buttons->Add(new wxButton(this, wxID_CANCEL));
+
+        const auto wide = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14));
+        auto *sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(intro, wide);
+        if (drafted) {
+            auto *note = new wxStaticText(this, wxID_ANY, agent + " drafted this summary. Check it before saving.",
+                                          wxDefaultPosition, wxDefaultSize, 0, "summary-drafted");
+            note->SetFont(note->GetFont().Bold());
+            sizer->Add(note, wide);
+        }
+        sizer->Add(m_summary, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14)));
+        sizer->Add(drafting, wide);
+        sizer->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(14)));
+        SetSizerAndFit(sizer);
+        CentreOnParent();
+        draft->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { EndModal(kDraftSummaryId); });
+    }
+
+    wxString GetSummary() const { return m_summary->GetValue(); }
+    wxString GetRequest() const { return m_request->GetValue(); }
+
+private:
+    wxTextCtrl *m_summary;
+    wxTextCtrl *m_request;
+};
+
+} // namespace
+
+FullStackBar *FullStackBar::Create(wxWindow *parent, const core::Project &project, AgentBar &agentBar,
+                                   OpenFolder openFolder)
+{
+    auto stack = core::fullStackOf(project);
+    auto part = core::partOf(project);
+    if (!stack && !part)
+        return nullptr;
+    return new FullStackBar(parent, project, agentBar, std::move(openFolder), std::move(stack), std::move(part));
+}
+
+FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, AgentBar &agentBar, OpenFolder openFolder,
+                           std::optional<core::FullStack> stack, std::optional<core::PartOf> part)
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL, "full-stack-bar"),
+      m_project(project), m_agentBar(agentBar), m_openFolder(std::move(openFolder)), m_stack(std::move(stack)),
+      m_part(std::move(part))
+{
+    SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_INFOBK));
+    SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_INFOTEXT));
+    m_status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END,
+                                "full-stack-status");
+    auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(m_status, wxSizerFlags(1).CenterVertical().Border(wxLEFT | wxRIGHT, FromDIP(10)));
+    const auto button = [&](const wxString &label, const char *name, std::function<void()> action) {
+        auto *made = new wxButton(this, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator,
+                                  name);
+        made->Bind(wxEVT_BUTTON, [action = std::move(action)](wxCommandEvent &) { action(); });
+        sizer->Add(made, wxSizerFlags().CenterVertical().Border(wxTOP | wxBOTTOM | wxRIGHT, FromDIP(4)));
+        return made;
+    };
+    if (m_part) {
+        auto *update = button("Update Summary...", "update-summary", [this] { EditSummary(false); });
+        update->SetToolTip("Write what the " + GetOtherPartName() + " needs to know about the " + GetPartName() +
+                           ", or let the agent draft it.");
+        const fs::path other = m_project.root().parent_path() / PathOf(m_part->other);
+        button("Open " + core::partName(m_part->part == core::Part::Frontend ? core::Part::Backend
+                                                                              : core::Part::Frontend),
+               "open-other-part", [this, other] { m_openFolder(other); });
+    } else {
+        for (const core::Part each : {core::Part::Frontend, core::Part::Backend}) {
+            const fs::path folder = core::partPath(m_project, *m_stack, each);
+            button("Open " + core::partName(each), each == core::Part::Frontend ? "open-frontend" : "open-backend",
+                   [this, folder] { m_openFolder(folder); });
+        }
+    }
+    SetSizer(sizer);
+    Reload();
+}
+
+FullStackBar::~FullStackBar()
+{
+    if (m_counter.joinable()) {
+        m_counter.request_stop();
+        m_counter.join();
+    }
+}
+
+wxString FullStackBar::GetPartName() const
+{
+    return m_part ? LowerCase(core::partName(m_part->part)) : wxString();
+}
+
+wxString FullStackBar::GetOtherPartName() const
+{
+    if (!m_part)
+        return {};
+    return LowerCase(core::partName(m_part->part == core::Part::Frontend ? core::Part::Backend : core::Part::Frontend));
+}
+
+wxString FullStackBar::GetStatus() const
+{
+    return m_status->GetLabel();
+}
+
+void FullStackBar::Reload()
+{
+    if (m_counter.joinable()) {
+        m_counter.request_stop();
+        m_counter.join();
+    }
+    ++m_generation;
+    m_counting = false;
+    m_commits.clear();
+    if (m_stack) {
+        m_text = wxString::FromUTF8("Full stack project \xE2\x80\x9C") + Utf8(m_stack->title) +
+                 wxString::FromUTF8("\xE2\x80\x9D. Work here can change both parts.");
+        m_status->SetLabel(m_text);
+        return;
+    }
+    const wxString self = core::partName(m_part->part);
+    m_text = self + wxString::FromUTF8(" of \xE2\x80\x9C") + Utf8(m_part->title) + wxString::FromUTF8("\xE2\x80\x9D. ");
+    const bool written = !CurrentSummary(m_project).empty();
+    const auto update = core::summaryUpdate(m_project);
+    if (!written)
+        m_text += "The summary for the " + GetOtherPartName() + " is not written yet.";
+    else if (!update)
+        m_text += "The summary for the " + GetOtherPartName() + " was written outside the app.";
+    else
+        m_text += "Summary for the " + GetOtherPartName() + " updated " + Age(update->when);
+    m_status->SetLabel(m_text + (written && update ? "." : ""));
+    m_status->SetToolTip(m_status->GetLabel());
+    if (written && update && m_project.versionControl())
+        CountCommits(update->commit);
+}
+
+void FullStackBar::CountCommits(const std::string &since)
+{
+    m_counting = true;
+    m_counter = std::jthread([this, since, generation = m_generation, folder = m_project.root()](std::stop_token stop) {
+        int count = -1;
+        try {
+            const core::Git git(folder);
+            if (git.installed() && git.isRepository(stop))
+                count = git.commitsSince(since, stop);
+        } catch (const std::exception &) {
+            // no count: the commit may be gone
+        }
+        if (stop.stop_requested())
+            return;
+        // Joined before the bar is deleted, and the bar's pending calls go with it.
+        CallAfter([this, count, generation] {
+            if (generation != m_generation)
+                return;
+            m_counting = false;
+            if (count >= 0)
+                m_commits = ", " + Plural(count, "commit") + " since";
+            m_status->SetLabel(m_text + m_commits + ".");
+            m_status->SetToolTip(m_status->GetLabel());
+        });
+    });
+}
+
+bool FullStackBar::EditSummary(bool draft)
+{
+    if (!m_part)
+        return false;
+    const wxString self = GetPartName();
+    const wxString other = GetOtherPartName();
+    const wxString title = "Summary of the " + self;
+    const std::string original = CurrentSummary(m_project);
+    wxString summary = Utf8(original);
+    wxString request;
+    bool drafted = false;
+    wxWindow *parent = wxGetTopLevelParent(this);
+    while (true) {
+        if (draft) {
+            draft = false;
+            if (m_agentBar.EnsureReady()) {
+                core::Agent &agent = m_agentBar.GetAgent();
+                core::SummaryWriter writer(agent, m_project, m_agentBar.GetModel());
+                std::string written;
+                const std::string wanted = request.utf8_string();
+                if (RunAgentWork(parent, m_agentBar, title,
+                                 Utf8(agent.name()) + " is reading the " + self + ". This can take a few minutes.",
+                                 [&](std::stop_token stop) { written = writer.write(wanted, stop); })) {
+                    summary = Utf8(written);
+                    drafted = true;
+                }
+            }
+        }
+        SummaryDialog dialog(parent, self, other, Utf8(m_agentBar.GetAgent().name()), summary, request, drafted);
+        const int choice = dialog.ShowModal();
+        summary = dialog.GetSummary();
+        request = dialog.GetRequest();
+        if (choice == kDraftSummaryId) {
+            draft = true;
+            continue;
+        }
+        if (choice != wxID_OK) {
+            if (!drafted && summary.utf8_string() == original)
+                return false;
+            wxMessageDialog discard(parent, "Discard this summary?", title, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+            discard.SetYesNoLabels("Discard", "Keep Editing");
+            if (discard.ShowModal() == wxID_YES)
+                return false;
+            continue;
+        }
+
+        // Remembers the latest commit, to count the commits made since.
+        std::string commit;
+        if (m_project.versionControl()) {
+            const core::Git git(m_project.root());
+            if (git.installed()) {
+                try {
+                    RunWithProgress(parent, title, "Saving the summary...",
+                                    [&](std::stop_token stop) { commit = git.head(stop); });
+                } catch (const std::exception &) {
+                    // saved without it
+                }
+            }
+        }
+        try {
+            core::saveSummary(m_project, summary.utf8_string(), commit);
+        } catch (const std::exception &error) {
+            wxMessageDialog(parent, "The summary was not saved. " + Utf8(error.what()), title, wxOK | wxICON_ERROR)
+                .ShowModal();
+            continue;
+        }
+        m_agentBar.Report(core::LogKind::Info, "Saved the " + self.utf8_string() + "'s summary in AGENTS.md.");
+        Reload();
+        return true;
+    }
+}
