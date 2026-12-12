@@ -1,5 +1,7 @@
 #include "ui/BenchmarkPanel.h"
 
+#include "core/Plans.h"
+
 #include <wx/wx.h>
 
 #include <algorithm>
@@ -314,6 +316,8 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     m_add = new wxButton(this, wxID_ANY, "Add...");
     m_edit = new wxButton(this, wxID_ANY, "Edit...");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
+    m_deleteAll = new wxButton(this, wxID_ANY, "Delete All");
+    m_deleteAll->SetName("delete-all-benchmarks");
     m_up = new wxButton(this, wxID_ANY, "Move Up");
     m_down = new wxButton(this, wxID_ANY, "Move Down");
     m_generate->SetName("generate-benchmarks");
@@ -337,7 +341,7 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     row->Add(new wxStaticText(this, wxID_ANY, "Benchmarks"), wxSizerFlags().CenterVertical());
     row->AddStretchSpacer();
-    for (wxButton *button : {m_generate, m_add, m_edit, m_delete, m_up, m_down})
+    for (wxButton *button : {m_generate, m_add, m_edit, m_delete, m_deleteAll, m_up, m_down})
         row->Add(button, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(row, wxSizerFlags().Expand().Border(wxALL, FromDIP(8)));
@@ -359,6 +363,7 @@ BenchmarkPanel::BenchmarkPanel(wxWindow *parent, core::BenchmarkFile &file, std:
     m_add->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskAdd(); });
     onSelected(m_edit, [this](std::size_t selected) { AskEdit(selected); });
     onSelected(m_delete, [this](std::size_t selected) { AskDelete(selected); });
+    m_deleteAll->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskDeleteAll(); });
     onSelected(m_up, [this](std::size_t selected) { Move(selected, -1); });
     onSelected(m_down, [this](std::size_t selected) { Move(selected, +1); });
     // The text gets the spare width; the boxes stay narrow.
@@ -500,6 +505,15 @@ void BenchmarkPanel::Delete(std::size_t row)
     Save(table);
 }
 
+void BenchmarkPanel::DeleteAll()
+{
+    if (!IsEditable() || m_table.benchmarks.empty())
+        return;
+    auto table = m_table;
+    table.benchmarks.clear();
+    Save(table);
+}
+
 void BenchmarkPanel::Move(std::size_t row, int direction)
 {
     const std::size_t target = row + direction; // wraps to a huge value above the first row
@@ -561,6 +575,39 @@ void BenchmarkPanel::AskDelete(std::size_t row)
     Delete(row);
 }
 
+void BenchmarkPanel::AskDeleteAll()
+{
+    const core::BenchmarkTable before = m_table;
+    if (before.benchmarks.empty())
+        return;
+    const std::size_t count = before.benchmarks.size();
+    wxMessageDialog dialog(this,
+                           count == 1 ? wxString::Format("Delete the benchmark of %s?", m_version.toString())
+                                      : wxString::Format("Delete all %zu benchmarks of %s?", count,
+                                                         m_version.toString()),
+                           "Delete all benchmarks", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    wxString details = "Their success metrics are deleted with them. This cannot be undone.";
+    std::size_t plans = 0;
+    try {
+        plans = core::PlanStore(m_file.project()).plans(m_version).size();
+    } catch (const std::exception &) {
+    }
+    if (plans > 0)
+        details += wxString::Format("\n\nThe %zu plan%s of this version %s kept, and will show %s benchmarks as "
+                                    "missing.",
+                                    plans, plans == 1 ? "" : "s", plans == 1 ? "is" : "are",
+                                    plans == 1 ? "its" : "their");
+    dialog.SetExtendedMessage(details);
+    dialog.SetYesNoLabels("Delete All", "Cancel");
+    if (dialog.ShowModal() != wxID_YES)
+        return;
+    if (m_table != before) {
+        SetMessage(core::ChangedOnDisk().what(), true);
+        return;
+    }
+    DeleteAll();
+}
+
 std::optional<std::size_t> BenchmarkPanel::GetSelectedRow() const
 {
     // A selected metric stands for its benchmark.
@@ -606,6 +653,7 @@ void BenchmarkPanel::UpdateButtons()
     m_add->Enable(editable);
     m_edit->Enable(editable && row);
     m_delete->Enable(editable && row);
+    m_deleteAll->Enable(editable && !m_table.benchmarks.empty());
     m_up->Enable(editable && row && *row > 0);
     m_down->Enable(editable && row && *row + 1 < m_table.benchmarks.size());
 }

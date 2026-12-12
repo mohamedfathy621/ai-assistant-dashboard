@@ -49,6 +49,8 @@ public:
     // Adds several at the end. Returns an error message, or "" if they were saved.
     wxString AddAll(const std::vector<core::Benchmark> &benchmarks);
     void Delete(std::size_t row);
+    // Deletes every benchmark of the version.
+    void DeleteAll();
     // Moves a benchmark one row up (-1) or down (+1).
     void Move(std::size_t row, int direction);
     // Marks the whole version as done, which locks its table, or reopens it.
@@ -60,6 +62,7 @@ private:
     void AskAdd();
     void AskEdit(std::size_t row);
     void AskDelete(std::size_t row);
+    void AskDeleteAll();
     std::optional<std::size_t> GetSelectedRow() const;
     void SelectRow(std::size_t row);
     // Returns an error message, or "" if the table was saved.
@@ -80,6 +83,7 @@ private:
     wxButton *m_add = nullptr;
     wxButton *m_edit = nullptr;
     wxButton *m_delete = nullptr;
+    wxButton *m_deleteAll = nullptr;
     wxButton *m_up = nullptr;
     wxButton *m_down = nullptr;
     wxStaticText *m_message = nullptr;

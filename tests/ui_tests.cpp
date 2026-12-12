@@ -385,6 +385,65 @@ void click(wxButton *button)
     button->ProcessWindowEvent(event);
 }
 
+void testDeleteAll(const fs::path &dir)
+{
+    const fs::path folder = dir / "delete-all";
+    fs::create_directories(folder);
+    {
+        const core::Project project(folder);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"One", {{"a"}}}, {"Two", {{"b"}}}, {"Three", {}}}});
+        core::Plan plan{{0, 0, 1}, "", "A plan", true, {}, {}, 0, "# P", ""};
+        core::acceptChanges(plan, file.table({0, 0, 1}));
+        core::PlanStore(project).save(plan);
+    }
+    const fs::path session = dir / "delete-all-session.txt";
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({folder});
+    auto *panel = frame->GetPage(0)->GetBenchmarks();
+    auto *button = find<wxButton>(panel, "delete-all-benchmarks");
+    CHECK(button && button->IsEnabled()); // nothing needs to be selected
+
+    // Asks first, says how many, and what becomes of the plans.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Delete all 3 benchmarks of V-0.0.1?");
+        CHECK(ask->GetExtendedMessage().Contains("The 1 plan of this version is kept, and will show its benchmarks "
+                                                 "as missing."));
+        return wxID_NO;
+    });
+    click(button);
+    CHECK(panel->GetTable().benchmarks.size() == 3);
+    dialogs.Expect(wxID_YES);
+    click(button);
+    CHECK(panel->GetTable().benchmarks.empty() && !button->IsEnabled());
+    CHECK(core::BenchmarkFile(frame->GetPage(0)->GetProject()).table({0, 0, 1}).benchmarks.empty());
+    CHECK(frame->GetPlansPanel()->GetPlans().size() == 1);
+
+    // Not for a version that is done.
+    {
+        core::BenchmarkFile file(frame->GetPage(0)->GetProject());
+        file.save({0, 0, 1}, {false, {{"Done one", {{"m", true}}, true, true, true}}});
+    }
+    frame->GetPage(0)->RefreshFromDisk();
+    CHECK(button->IsEnabled());
+    panel->SetVersionDone(true);
+    CHECK(!button->IsEnabled());
+    panel->SetVersionDone(false);
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Delete the benchmark of V-0.0.1?");
+        return wxID_YES;
+    });
+    click(button);
+    CHECK(panel->GetTable().benchmarks.empty());
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 void testMetrics(const fs::path &dir)
 {
     using core::Check;
@@ -1785,6 +1844,7 @@ int main(int argc, char **argv)
     testInstructions(dir);
     testBenchmarks(dir);
     testMetrics(dir);
+    testDeleteAll(dir);
     testGenerating(dir);
     testChoosingAgents(dir);
     testModelsAndLog(dir);

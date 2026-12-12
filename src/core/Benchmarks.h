@@ -70,6 +70,8 @@ public:
     explicit BenchmarkFile(const Project &project);
     ~BenchmarkFile();
 
+    const Project &project() const { return m_project; }
+
     // Reads the file again. Returns true if anything changed.
     bool refresh();
     // Why the file could not be read, or empty. It is never overwritten then.
