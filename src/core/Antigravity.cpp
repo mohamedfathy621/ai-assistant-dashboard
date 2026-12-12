@@ -319,7 +319,7 @@ AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
     // Without permission, start outside the project, so that nothing about it is
     // picked up.
     const bool reading = request.allowReading || request.allowWorking;
-    options.folder = reading ? request.folder : cli::emptyFolder();
+    options.folder = reading ? cli::fullPath(request.folder) : cli::emptyFolder();
 
     const auto wide = [](const std::string &ascii) { return std::wstring(ascii.begin(), ascii.end()); };
     std::vector<std::wstring> arguments = {

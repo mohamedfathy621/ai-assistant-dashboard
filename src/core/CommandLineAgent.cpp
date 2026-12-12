@@ -65,6 +65,20 @@ fs::path emptyFolder()
     return folder;
 }
 
+fs::path fullPath(const fs::path &folder)
+{
+    const std::wstring path = folder.wstring();
+    const DWORD size = GetLongPathNameW(path.c_str(), nullptr, 0);
+    if (size == 0)
+        return folder;
+    std::wstring full(size, L'\0');
+    const DWORD length = GetLongPathNameW(path.c_str(), full.data(), size);
+    if (length == 0 || length >= size)
+        return folder;
+    full.resize(length);
+    return full;
+}
+
 std::string readable(const std::string &bytes)
 {
     std::string text;

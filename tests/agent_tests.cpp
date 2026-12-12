@@ -310,6 +310,22 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(contains(logged(core::LogKind::Info), "changing the project and running commands"));
     CHECK(contains(claude.workingNotice(), "your own permissions"));
+    // A short folder name, as in C:\USERS\MOHAME~1, reaches it in full.
+    {
+        const fs::path full = core::cli::fullPath(project);
+        CHECK(full.wstring().find(L'~') == std::wstring::npos);
+        wchar_t shortName[MAX_PATH] = L"";
+        const DWORD length = GetShortPathNameW(project.wstring().c_str(), shortName, MAX_PATH);
+        CHECK(length > 0 && length < MAX_PATH);
+        CHECK(core::cli::fullPath(shortName) == full);
+        CHECK(core::cli::fullPath(project / "missing") == project / "missing");
+        retried([&] { fs::remove(calls); });
+        working.folder = shortName;
+        claude.ask(working, {});
+        const std::u8string expected = full.u8string();
+        CHECK(contains(core::readTextFile(calls), "folder: " + std::string(expected.begin(), expected.end()) + "\n"));
+        working.folder = project;
+    }
 
     // Benchmarks for a plan's work, with the instructions for context.
     retried([&] { fs::remove(calls); });

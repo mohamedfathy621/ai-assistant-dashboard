@@ -35,6 +35,11 @@ Setup powerShellInstaller(std::function<std::filesystem::path()> find, const std
 // A folder with nothing in it, for agents that must not see the project.
 std::filesystem::path emptyFolder();
 
+// The folder's path with full names, not short ones such as "C:\USERS\MOHAME~1".
+// Agents that keep their file tools inside their folder compare paths, and a
+// short name would put every file in it outside. Unchanged if it cannot be found.
+std::filesystem::path fullPath(const std::filesystem::path &folder);
+
 // Program output that can be shown to the user, shortened; "" if there is none.
 std::string readable(const std::string &bytes);
 // The best description of a failed run.

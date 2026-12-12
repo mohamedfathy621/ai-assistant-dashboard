@@ -273,7 +273,7 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
     ProcessOptions options;
     options.input = request.prompt;
     options.removedVariables = kApiKeyVariables;
-    options.folder = request.folder;
+    options.folder = cli::fullPath(request.folder);
     options.timeout = request.timeLimit;
     const bool reading = request.allowReading || request.allowWorking;
     if (!reading) {
