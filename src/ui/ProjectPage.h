@@ -73,6 +73,8 @@ public:
 
 private:
     void PlansChanged();
+    // With version control, tags the latest commit with the version.
+    void TagVersion(const core::Version &version);
     // The request for a plan of the version: its instructions and benchmarks.
     PlanRequest PlanRequestFor(const core::Version &version) const;
     // Moves plans saved by earlier versions of the app into their new places.

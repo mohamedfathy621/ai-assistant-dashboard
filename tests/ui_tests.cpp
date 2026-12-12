@@ -1366,6 +1366,72 @@ void testVersionControl(const fs::path &dir)
     check(box, true);
     CHECK(page->GetProject().versionControl());
 
+    // Marking the version done tags the latest commit, quietly when all is well.
+    const fs::path program = core::Git::find();
+    const auto gitRun = [&](std::vector<std::wstring> arguments) {
+        arguments.insert(arguments.begin(), {L"-C", folder.wstring()});
+        return core::runProcess(program, arguments, {}, {});
+    };
+    gitRun({L"config", L"user.name", L"Test"});
+    gitRun({L"config", L"user.email", L"test@example.com"});
+    gitRun({L"config", L"commit.gpgsign", L"false"});
+    {
+        core::BenchmarkFile file(page->GetProject());
+        core::Benchmark finished{"Finished", {{"Works", true}}, true, true, true};
+        file.save({0, 0, 1}, {false, {finished}});
+    }
+    page->RefreshFromDisk();
+    auto *done = find<wxButton>(page, "Mark Version Done");
+    CHECK(done && done->IsEnabled());
+    const auto markDone = [&] {
+        wxButton *button = page->GetBenchmarks()->GetTable().done ? find<wxButton>(page, "Reopen Version") : nullptr;
+        if (button)
+            click(button); // reopen first
+        click(find<wxButton>(page, "Mark Version Done"));
+    };
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *tell = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(tell && tell->GetMessage().Contains("no commits yet"));
+        return wxID_OK;
+    });
+    markDone();
+    CHECK(page->GetBenchmarks()->GetTable().done);
+    const std::string first = git.commitAll("First", {});
+    markDone();
+    const auto tagged = [&] { return core::runProcess(program, {L"-C", folder.wstring(), L"rev-parse", L"V-0.0.1^{commit}"}, {}, {}).output; };
+    CHECK(tagged().starts_with(first));
+    markDone(); // already there: nothing to say
+    CHECK(std::any_of(g_log.entries().begin(), g_log.entries().end(), [](const core::LogEntry &entry) {
+        return entry.text == "Tagged the latest commit as V-0.0.1.";
+    }));
+    // Not moved to a newer commit.
+    core::writeTextFile(folder / "more.txt", "more");
+    git.commitAll("More", {});
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *tell = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(tell && tell->GetMessage().Contains("already on another commit"));
+        CHECK(tell->GetExtendedMessage().Contains("git tag -d V-0.0.1"));
+        return wxID_OK;
+    });
+    markDone();
+    CHECK(tagged().starts_with(first));
+    // Changes not committed are not part of it.
+    gitRun({L"tag", L"-d", L"V-0.0.1"});
+    core::writeTextFile(folder / "loose.txt", "loose");
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *tell = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(tell && tell->GetMessage().Contains("changes that are not committed"));
+        return wxID_OK;
+    });
+    markDone();
+    CHECK(!tagged().starts_with(first) && !tagged().empty());
+    // Without version control, nothing is tagged.
+    check(box, false);
+    gitRun({L"tag", L"-d", L"V-0.0.1"});
+    markDone();
+    CHECK(gitRun({L"tag", L"--list", L"V-0.0.1"}).output.empty());
+    check(box, true);
+
     // Remembered by the project itself.
     frame->Close();
     wxTheApp->ProcessIdle();

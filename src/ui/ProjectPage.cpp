@@ -86,7 +86,10 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     m_newButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskNewVersion(); });
     m_versionControl->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) { SetVersionControl(event.IsChecked()); });
     m_doneButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-        m_benchmarks->SetVersionDone(!m_benchmarks->GetTable().done);
+        const bool done = !m_benchmarks->GetTable().done;
+        m_benchmarks->SetVersionDone(done);
+        if (done && m_benchmarks->GetTable().done && m_project.versionControl())
+            TagVersion(m_version);
     });
     return pane;
 }
@@ -609,6 +612,63 @@ bool ProjectPage::ImplementPlan(const core::Plan &plan)
     summary.SetExtendedMessage(report);
     summary.ShowModal();
     return !steps.empty();
+}
+
+void ProjectPage::TagVersion(const core::Version &version)
+{
+    const wxString title = "Tag version";
+    const wxString name = version.toString();
+    const auto tell = [&](const wxString &message, const wxString &details, long icon) {
+        wxMessageDialog dialog(this, message, title, wxOK | icon);
+        dialog.SetExtendedMessage(details);
+        dialog.ShowModal();
+    };
+    const core::Git git(m_project.root());
+    if (!git.installed()) {
+        tell("The version is done, but it was not tagged: git is not installed.", "", wxICON_WARNING);
+        return;
+    }
+    bool repository = false;
+    core::Git::TagResult result = core::Git::TagResult::NoCommits;
+    std::vector<std::string> changes;
+    try {
+        RunWithProgress(this, title, "Tagging the latest commit as " + name + "...", [&](std::stop_token stop) {
+            repository = git.isRepository(stop);
+            if (!repository)
+                return;
+            result = git.tag(name.utf8_string(), stop);
+            changes = git.changes(stop);
+        });
+    } catch (const std::exception &error) {
+        tell("The version is done, but it was not tagged.", wxString::FromUTF8(error.what()), wxICON_WARNING);
+        return;
+    }
+    if (!repository) {
+        tell("The version is done, but it was not tagged: the project folder is not a git repository.", "",
+             wxICON_WARNING);
+        return;
+    }
+    switch (result) {
+    case core::Git::TagResult::NoCommits:
+        tell("The version is done, but it was not tagged: the repository has no commits yet.", "", wxICON_WARNING);
+        return;
+    case core::Git::TagResult::Elsewhere:
+        tell("The version is done, but a tag named " + name + " is already on another commit.",
+             "It was not moved. To tag the latest commit, delete that tag with \"git tag -d " + name +
+                 "\" and mark the version done again.",
+             wxICON_WARNING);
+        return;
+    case core::Git::TagResult::AlreadyThere:
+    case core::Git::TagResult::Tagged:
+        break;
+    }
+    m_agentBar.Report(core::LogKind::Info, "Tagged the latest commit as " + name.utf8_string() + ".");
+    if (!changes.empty())
+        tell("The latest commit is tagged as " + name + ", but the project has changes that are not committed.",
+             "They are not part of the tagged version. Commit them, then reopen the version and mark it done again "
+             "to tag that commit instead: the tag is not moved, so delete it first with \"git tag -d " + name +
+                 "\".",
+             wxICON_INFORMATION);
 }
 
 void ProjectPage::PlansChanged()
