@@ -58,6 +58,10 @@ moved up and down. A metric keeps its **Met** state unless its text is changed, 
 rows are left out. Files from earlier versions, which had one `metric` per benchmark, are
 read with that metric not yet met.
 
+The arrow buttons move the selected benchmark up or down. **Delete All** deletes every
+benchmark of the version, after asking; the version's plans are kept, and show those
+benchmarks as missing.
+
 Each benchmark has an `id` that stays the same when it is edited, so plans can tell which
 benchmarks they were written for. Benchmarks from earlier versions are given ids the first
 time the file is read.
@@ -138,6 +142,12 @@ are for and their status. With a plan selected:
   is marked met when every test that checks it passes, and not met when one fails. Tests
   only change **Met**: marking a benchmark done is still up to you, and a version that is
   done is not changed. Each test may run for up to 10 minutes, and **Stop** ends it.
+- **Evaluate...** lets the agent read the project and judge, for each metric of the
+  plan's benchmarks, whether the project meets it as it is now, and why. It cannot change
+  files or run commands. You see its verdicts next to the **Met** boxes, with the reason
+  for each; those that differ are ticked, and only the ones you keep are applied when
+  you press **Apply**. As with tests, only **Met** changes, and a version that is done is
+  not evaluated.
 - **Implement...** lets the agent carry out the plan; see below. It is off when every
   benchmark of the plan is already met, and the status then says "all met".
 - **Delete** deletes the plan, after asking; its benchmarks and test files are kept.
