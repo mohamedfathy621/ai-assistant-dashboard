@@ -17,6 +17,8 @@ The roadmap is in [archticure.md](archticure.md).
   metrics, and implement a plan.
 - Optionally, commit each benchmark the agent implements with git, and tag each version
   that is done.
+- Start a full stack project: a folder with a frontend and a backend, each with its own
+  `AGENTS.md` and git repository, that open together in tabs.
 
 Everything is saved inside the project, where agents can read it too:
 
@@ -189,6 +191,33 @@ Only implement plans in projects you trust, and check the agent's work before yo
 Both agents are refused `git push`. Claude Code is also refused `git commit`; Antigravity
 is told not to commit but cannot be refused, so the summary says if it made commits of its
 own.
+
+## Full stack projects
+
+**File > New Full Stack Project...** (Ctrl+Shift+N) asks for a title and a location, and
+shows the folders it will make before making them. It always makes a new folder, and
+refuses one that is already there. For "My Shop":
+
+    My Shop/                      the root, with a tab of its own for work on both parts
+    My Shop/my-shop-frontend/     the frontend: its own project and git repository
+    My Shop/my-shop-backend/      the backend: its own project and git repository
+
+Each part gets an `AGENTS.md`, which says where the other part is and how agents should
+work: changes to the frontend change only the frontend's files, and the same for the
+backend. Its **Summary** section says what the other part needs to know: the backend's API
+and data models, or the frontend's requests. Each part's `.ai-dashboard/project.json`
+records which part it is, and the root's records both.
+
+Opening the root opens a tab for the root and one for each part. A bar at the top of these
+tabs opens the other parts, and on a part shows how old its summary is and, with git, how
+many commits were made since. **Update Summary...** lets you write the summary yourself,
+or press **Draft with...** to let the agent read this part's files, but not the other
+part's, and write it; nothing is saved until you press **Save**. After the agent
+implements a plan in a part, the app offers to draft its summary again.
+
+Whatever an agent does in a part or in the root, it receives both parts' `AGENTS.md`,
+marked as this part or the other one, instead of reading the other part's files. The
+agent log lists the files it received.
 
 ## Version control
 
