@@ -20,6 +20,7 @@ public:
     std::string installNotice() const override;
     std::string signInNotice() const override;
     std::string readingNotice() const override;
+    std::string workingNotice() const override;
 
     AgentStatus status(std::stop_token stop) override;
     void install(std::stop_token stop) override;

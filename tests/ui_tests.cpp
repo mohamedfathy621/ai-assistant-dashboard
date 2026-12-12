@@ -104,6 +104,7 @@ public:
     std::string installNotice() const override { return "install notice"; }
     std::string signInNotice() const override { return "sign-in notice"; }
     std::string readingNotice() const override { return m_name + " reading notice"; }
+    std::string workingNotice() const override { return m_name + " working notice"; }
     core::AgentStatus status(std::stop_token) override { return {state, "detail"}; }
     void install(std::stop_token) override
     {

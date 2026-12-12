@@ -78,6 +78,12 @@ std::string ClaudeCode::readingNotice() const
     return "Only if needed. What it reads is sent to Anthropic. It cannot change files or run commands.";
 }
 
+std::string ClaudeCode::workingNotice() const
+{
+    return "Claude Code reads and changes files in the project and runs commands, which run with your own "
+           "permissions and can reach outside the project. It is refused committing and pushing with git.";
+}
+
 fs::path ClaudeCode::requireProgram() const
 {
     const fs::path program = m_setup.find();
@@ -268,7 +274,8 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
     options.input = request.prompt;
     options.removedVariables = kApiKeyVariables;
     options.folder = request.folder;
-    if (!request.allowReading) {
+    const bool reading = request.allowReading || request.allowWorking;
+    if (!reading) {
         // Start outside the project, so that nothing about it is picked up.
         options.folder = cli::emptyFolder();
     }
@@ -280,13 +287,21 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
         // Ignore the project's own hooks, plugins, servers and settings, which
         // could run programs, and keep file access inside the folder.
         L"--safe-mode", L"--restricted", L"--strict-mcp-config",
-        L"--permission-mode", L"dontAsk", L"--permission-prompts", L"none",
-        L"--tools", request.allowReading ? L"Read,Glob,Grep" : L""};
+        L"--permission-mode", L"dontAsk", L"--permission-prompts", L"none"};
+    const std::wstring tools = request.allowWorking ? L"Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell"
+                               : reading            ? L"Read,Glob,Grep"
+                                                    : L"";
+    arguments.insert(arguments.end(), {L"--tools", tools});
     // In dontAsk mode a tool is refused unless it is allowed as well.
-    if (request.allowReading) {
-        arguments.push_back(L"--allowedTools");
-        arguments.push_back(L"Read,Glob,Grep");
-    }
+    if (reading)
+        arguments.insert(arguments.end(), {L"--allowedTools", tools});
+    // The app makes the commits, and nothing is pushed. The app's own files are
+    // for the app to change: this keeps the file tools away from them, and the
+    // app puts them back if a command changes them.
+    if (request.allowWorking)
+        arguments.insert(arguments.end(),
+                         {L"--disallowedTools", L"Bash(git commit:*)", L"Bash(git push:*)", L"PowerShell(git commit:*)",
+                          L"PowerShell(git push:*)", L"Edit(./.ai-dashboard/**)"});
     if (!request.model.empty()) {
         arguments.push_back(L"--model");
         arguments.push_back(wide(request.model));

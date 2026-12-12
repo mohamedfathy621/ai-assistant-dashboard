@@ -292,6 +292,22 @@ void testGenerating(const fs::path &fake, const fs::path &dir)
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(fs::is_empty(project));
 
+    // Implementing: it may change files and run commands, but not commit or push.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    core::AgentRequest working{"Implement it", "{}", "", project, false, ""};
+    working.allowWorking = true;
+    claude.ask(working, {});
+    log = core::readTextFile(calls);
+    CHECK(contains(log, "[--tools] [Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell]"));
+    CHECK(contains(log, "[--allowedTools] [Read,Glob,Grep,Edit,Write,NotebookEdit,Bash,PowerShell]"));
+    CHECK(contains(log, "[--disallowedTools] [Bash(git commit:*)] [Bash(git push:*)] [PowerShell(git commit:*)] "
+                        "[PowerShell(git push:*)] [Edit(./.ai-dashboard/**)]"));
+    CHECK(contains(log, "[--permission-mode] [dontAsk]") && contains(log, "[--restricted]"));
+    CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
+    CHECK(contains(logged(core::LogKind::Info), "changing the project and running commands"));
+    CHECK(contains(claude.workingNotice(), "your own permissions"));
+
     // Benchmarks for a plan's work, with the instructions for context.
     retried([&] { fs::remove(calls); });
     core::writeTextFile(mode, "ready");
@@ -439,6 +455,21 @@ void testAntigravityGenerating(const fs::path &fake, const fs::path &dir)
     const std::u8string name = project.filename().u8string();
     CHECK(contains(log, std::string(name.begin(), name.end()) + "\n"));
     CHECK(fs::is_empty(project));
+
+    // Implementing: it changes files without asking and runs commands, but not
+    // pushes or commits.
+    retried([&] { fs::remove(calls); });
+    core::writeTextFile(mode, "ready");
+    core::AgentRequest working{"Implement it", "{}", "", project, false, ""};
+    working.allowWorking = true;
+    agy.ask(working, {});
+    const std::string workingLog = core::readTextFile(calls);
+    CHECK(contains(workingLog, "[--mode] [accept-edits]"));
+    CHECK(contains(workingLog, "\"allow\":[\"command(*)\"]"));
+    CHECK(contains(workingLog, "\"deny\":[\"mcp(*)\",\"command(git push)\",\"command(git commit)\"]"));
+    CHECK(contains(workingLog, std::string(name.begin(), name.end()) + "\n"));
+    CHECK(!contains(workingLog, "--dangerously"));
+    CHECK(contains(logged(core::LogKind::Info), "changing the project and running commands"));
 
     // A plan of action, with the same permissions.
     core::PlanGenerator planner(agy, project, true, "agy-deep");

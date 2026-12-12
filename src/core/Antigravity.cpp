@@ -29,6 +29,12 @@ const char *const kReadingSettings =
     R"json({"agentMode":"","toolPermission":"request-review","permissions":{"deny":["command(*)","mcp(*)"]}})json";
 const char *const kClosedSettings =
     R"json({"agentMode":"","toolPermission":"strict","permissions":{"deny":["command(*)","mcp(*)"]}})json";
+// To implement a plan: with --mode accept-edits it changes files without
+// asking, and the allow rule lets it run commands. The app makes the commits
+// and nothing is pushed; the "git push" rule holds, but tests showed that
+// "git commit" rules do not, so the agent is also told not to commit.
+const char *const kWorkingSettings =
+    R"json({"agentMode":"","toolPermission":"request-review","permissions":{"allow":["command(*)"],"deny":["mcp(*)","command(git push)","command(git commit)"]}})json";
 
 using VersionNumber = std::array<int, 3>;
 // The first with "agy login --status" and "agy logout".
@@ -146,6 +152,13 @@ std::string Antigravity::signInNotice() const
 std::string Antigravity::readingNotice() const
 {
     return "Only if needed. What it reads is sent to Google. It is told not to change files, and cannot run commands. "
+           "Antigravity hooks that the project itself sets up do run.";
+}
+
+std::string Antigravity::workingNotice() const
+{
+    return "Google Antigravity reads and changes files in the project and runs commands, which run with your own "
+           "permissions and can reach outside the project. It is refused pushing with git, and told not to commit. "
            "Antigravity hooks that the project itself sets up do run.";
 }
 
@@ -304,13 +317,16 @@ AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
     options.removedVariables = kApiKeyVariables;
     // Without permission, start outside the project, so that nothing about it is
     // picked up.
-    options.folder = request.allowReading ? request.folder : cli::emptyFolder();
+    const bool reading = request.allowReading || request.allowWorking;
+    options.folder = reading ? request.folder : cli::emptyFolder();
 
     const auto wide = [](const std::string &ascii) { return std::wstring(ascii.begin(), ascii.end()); };
     std::vector<std::wstring> arguments = {
         L"--input-format", L"stream-json", L"--output-format", L"stream-json", L"--disable-slash-commands",
-        L"--settings", wide(request.allowReading ? kReadingSettings : kClosedSettings),
+        L"--settings", wide(request.allowWorking ? kWorkingSettings : reading ? kReadingSettings : kClosedSettings),
         L"--json-schema", wide(request.schema)}; // plain ASCII
+    if (request.allowWorking)
+        arguments.insert(arguments.end(), {L"--mode", L"accept-edits"});
     if (!request.model.empty()) {
         arguments.push_back(L"--model");
         arguments.push_back(wide(request.model));

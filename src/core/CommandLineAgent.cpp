@@ -119,7 +119,10 @@ std::string startText(const std::string &agent, const AgentRequest &request, con
     const std::u8string where = folder.u8string();
     return agent + (request.conversation.empty() ? " started" : " continued the conversation") + ", with " +
            (request.model.empty() ? "its default model" : "model " + request.model) + ", " +
-           (request.allowReading ? "reading the project" : "without the project's files") + ", in " +
+           (request.allowWorking   ? "changing the project and running commands"
+            : request.allowReading ? "reading the project"
+                                   : "without the project's files") +
+           ", in " +
            std::string(where.begin(), where.end());
 }
 

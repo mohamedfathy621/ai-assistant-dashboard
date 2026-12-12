@@ -46,6 +46,10 @@ struct AgentRequest {
     // stay the same for the whole conversation.
     bool allowReading = false;
     std::string model; // a model id, or empty for the agent's own default
+    // Lets the agent change files and run commands as well, to implement a
+    // plan. Commands run with the user's own permissions, so they are not kept
+    // inside the folder. Pushing is refused. Implies allowReading.
+    bool allowWorking = false;
 };
 
 struct AgentReply {
@@ -76,6 +80,8 @@ public:
     virtual std::string signInNotice() const = 0;
     // What allowing it to read the project's files means.
     virtual std::string readingNotice() const = 0;
+    // What letting it implement a plan means: changing files, running commands.
+    virtual std::string workingNotice() const = 0;
 
     virtual AgentStatus status(std::stop_token stop) = 0;
     // Installs the agent, or updates it if it is outdated.
