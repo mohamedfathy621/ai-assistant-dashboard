@@ -6,6 +6,7 @@
 #include "core/PlanGenerator.h"
 #include "core/Plans.h"
 #include "core/Process.h"
+#include "core/Git.h"
 #include "core/TestRunner.h"
 #include "core/TestWriter.h"
 #include "core/TextFile.h"
@@ -569,6 +570,70 @@ void testWritingTests(const fs::path &fake, const fs::path &dir)
     }
 }
 
+void testGit(const fs::path &dir)
+{
+    const fs::path program = core::Git::find();
+    CHECK(!program.empty()); // these tests need git
+    if (program.empty())
+        return;
+    const fs::path root = dir / L"git \x0645 repo";
+    fs::create_directories(root);
+    const core::Git git(root);
+    CHECK(git.installed());
+    CHECK(!git.isRepository({}));
+    git.init({});
+    CHECK(git.isRepository({}));
+    CHECK(git.head({}).empty() && git.commitsSince("", {}) == 0);
+    CHECK(git.tag("V-1.0.0", {}) == core::Git::TagResult::NoCommits);
+    const auto config = [&](const wchar_t *key, const wchar_t *value) {
+        core::runProcess(program, {L"-C", root.wstring(), L"config", key, value}, {}, {});
+    };
+    config(L"user.name", L"Test");
+    config(L"user.email", L"test@example.com");
+    config(L"commit.gpgsign", L"false");
+
+    core::writeTextFile(root / L"a \x0645.txt", "a");
+    auto changes = git.changes({});
+    CHECK(changes.size() == 1 && contains(changes.at(0), "?? ") && contains(changes.at(0), "a \xD9\x85.txt"));
+    const std::string message = "Add \xD9\x85\n\nCo-Authored-By: Someone <x@example.com>";
+    const std::string first = git.commitAll(message, {});
+    CHECK(!first.empty() && git.head({}) == first);
+    CHECK(git.changes({}).empty());
+    CHECK(git.commitAll("Nothing", {}).empty()); // nothing changed
+    const auto logged = core::runProcess(program, {L"-C", root.wstring(), L"log", L"-1", L"--format=%B"}, {}, {});
+    CHECK(contains(logged.output, message));
+
+    CHECK(git.tag("V-1.0.0", {}) == core::Git::TagResult::Tagged);
+    CHECK(git.tag("V-1.0.0", {}) == core::Git::TagResult::AlreadyThere);
+    core::writeTextFile(root / "b.txt", "b");
+    const std::string second = git.commitAll("Add b", {});
+    CHECK(!second.empty() && second != first);
+    CHECK(git.tag("V-1.0.0", {}) == core::Git::TagResult::Elsewhere); // not moved
+    CHECK(git.commitsSince(first, {}) == 1 && git.commitsSince("", {}) == 2);
+
+    // A project inside a larger repository: only its own folder counts.
+    fs::create_directories(root / "inner");
+    core::writeTextFile(root / "inner" / "c.txt", "c");
+    core::writeTextFile(root / "outer.txt", "o");
+    const core::Git inner(root / "inner");
+    CHECK(inner.isRepository({}));
+    changes = inner.changes({});
+    CHECK(changes.size() == 1 && contains(changes.at(0), "c.txt"));
+    CHECK(!inner.commitAll("Add c", {}).empty());
+    CHECK(inner.changes({}).empty());
+    changes = git.changes({});
+    CHECK(changes.size() == 1 && contains(changes.at(0), "outer.txt")); // left alone
+
+    // Problems in words the user understands.
+    CHECK(contains(core::Git::problemText("Author identity unknown\n*** Please tell me who you are."),
+                   "git config --global user.name"));
+    CHECK(contains(core::Git::problemText("fatal: Unable to create 'x/.git/index.lock': File exists."), "busy"));
+    CHECK(core::Git::problemText("fatal: bad thing\n") == "Git failed: fatal: bad thing");
+    const core::Git none(root, fs::path());
+    CHECK(!none.installed());
+    CHECK(contains(errorOf([&] { none.head({}); }), "Git is not installed"));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -638,6 +703,7 @@ int wmain(int, wchar_t **argv)
     testTimes();
     testTestPaths();
     testRunningTests(dir);
+    testGit(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

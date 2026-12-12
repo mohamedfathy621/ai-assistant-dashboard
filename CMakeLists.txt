@@ -16,6 +16,7 @@ add_library(dashboard_core STATIC
     src/core/Benchmarks.cpp
     src/core/ClaudeCode.cpp
     src/core/CommandLineAgent.cpp
+    src/core/Git.cpp
     src/core/PlanGenerator.cpp
     src/core/Plans.cpp
     src/core/TestRunner.cpp
