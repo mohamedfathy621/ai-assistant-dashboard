@@ -1,5 +1,7 @@
 #include "ui/PlansPanel.h"
 
+#include "core/Implementer.h"
+
 #include "ui/PlanDetails.h"
 #include "ui/ProjectPage.h"
 
@@ -45,6 +47,8 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_runTests = new wxButton(this, wxID_ANY, "Run Tests");
     m_runTests->SetName("plan-run-tests");
     m_runTests->SetToolTip("Run the plan's tests, and mark the metrics they check as met or not");
+    m_implement = new wxButton(this, wxID_ANY, "Implement...");
+    m_implement->SetName("plan-implement");
     m_delete = new wxButton(this, wxID_ANY, "Delete");
     m_delete->SetName("delete-plan");
 
@@ -53,7 +57,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     header->AddStretchSpacer();
     header->Add(hide, wxSizerFlags().CenterVertical());
     auto *buttons = new wxWrapSizer(wxHORIZONTAL, wxREMOVE_LEADING_SPACES); // buttons keep their size
-    for (wxButton *button : {m_open, m_details, m_generate, m_writeTests, m_runTests, m_delete})
+    for (wxButton *button : {m_open, m_details, m_generate, m_writeTests, m_runTests, m_implement, m_delete})
         buttons->Add(button, wxSizerFlags().Border(wxRIGHT | wxBOTTOM, FromDIP(6)));
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(header, wxSizerFlags().Expand().Border(wxALL, FromDIP(6)));
@@ -83,6 +87,7 @@ PlansPanel::PlansPanel(wxWindow *parent, std::function<void()> onHide)
     m_generate->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { GenerateBenchmarks(); });
     m_writeTests->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { WriteTests(); });
     m_runTests->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { RunTests(); });
+    m_implement->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { Implement(); });
     m_delete->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeleteSelected(); });
     Reload();
 }
@@ -127,11 +132,16 @@ void PlansPanel::Reload()
             status = "Details could not be read";
         else if (!file.error().empty())
             status = "Benchmarks could not be read";
-        else
-            status = core::checkPlan(plan, file.table(plan.version)).summary();
+        else {
+            const core::BenchmarkTable table = file.table(plan.version);
+            status = core::checkPlan(plan, table).summary();
+            if (!core::benchmarksOf(plan, table).empty() && core::benchmarksToImplement(plan, table).empty())
+                status += wxString::FromUTF8(" \xC2\xB7 all met");
+        }
         const wxString scope = plan.allBenchmarks ? wxString("All") : wxString::Format("%zu", plan.benchmarks.size());
         if (!plan.tests.empty())
-            status += wxString::Format(" \u00B7 %zu test%s", plan.tests.size(), plan.tests.size() == 1 ? "" : "s");
+            status += wxString::FromUTF8(" \xC2\xB7 ") +
+                      wxString::Format("%zu test%s", plan.tests.size(), plan.tests.size() == 1 ? "" : "s");
         m_list->AppendItem({wxVariant(wxString::FromUTF8(plan.title)), wxVariant(plan.version.toString()),
                             wxVariant(scope), wxVariant(status)});
         m_statuses.push_back(status);
@@ -181,6 +191,16 @@ void PlansPanel::UpdateButtons()
     const auto row = GetSelection();
     m_generate->Enable(selected && m_page->GetBenchmarkFile().error().empty() &&
                        !m_page->GetBenchmarkFile().table(m_plans[*row].version).done);
+    // Only while some of its benchmarks still have a metric not met.
+    bool left = false;
+    if (m_generate->IsEnabled() && m_plans[*row].error.empty()) {
+        const core::Plan &plan = m_plans[*row];
+        left = !core::benchmarksToImplement(plan, m_page->GetBenchmarkFile().table(plan.version)).empty();
+    }
+    m_implement->Enable(left);
+    m_implement->SetToolTip(selected && m_generate->IsEnabled() && !left
+                                ? "Every benchmark of this plan is met, so there is nothing to implement"
+                                : "Let the agent implement the plan: it changes the project's files and runs commands");
     m_delete->Enable(selected);
 }
 
@@ -225,6 +245,14 @@ void PlansPanel::RunTests()
     if (const auto row = GetSelection(); row && m_page) {
         const core::Plan plan = m_plans[*row];
         m_page->RunTests(plan);
+    }
+}
+
+void PlansPanel::Implement()
+{
+    if (const auto row = GetSelection(); row && m_page) {
+        const core::Plan plan = m_plans[*row];
+        m_page->ImplementPlan(plan);
     }
 }
 

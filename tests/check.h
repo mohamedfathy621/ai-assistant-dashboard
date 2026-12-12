@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <thread>
 
@@ -30,4 +31,15 @@ void retried(Action action)
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
+}
+
+// Deletes a folder of the tests' own, including git's read-only files.
+inline void removeTree(const std::filesystem::path &folder)
+{
+    std::error_code ec;
+    for (auto it = std::filesystem::recursive_directory_iterator(folder, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+        std::filesystem::permissions(it->path(), std::filesystem::perms::owner_write,
+                                     std::filesystem::perm_options::add, ec);
+    retried([&] { std::filesystem::remove_all(folder); });
 }

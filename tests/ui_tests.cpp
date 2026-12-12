@@ -98,6 +98,7 @@ public:
     std::string usageError;
     std::atomic<int> usageCalls = 0;
     bool waitForStop = false;              // ask works until it is stopped
+    std::function<void(const core::AgentRequest &)> onAsk; // does work before replying, if set
     std::atomic<bool> waiting = false;     // ask is waiting to be stopped
 
     std::string id() const override { return m_name + "-id"; }
@@ -136,6 +137,8 @@ public:
         report(core::LogKind::Info, m_name + " started");
         report(core::LogKind::Tool, "Read: notes.txt");
         report(core::LogKind::Raw, R"({"raw":1})");
+        if (onAsk)
+            onAsk(request);
         if (replies.empty())
             throw core::AgentError("no reply prepared");
         const std::string reply = replies.front();
@@ -1116,10 +1119,10 @@ void testPlansPanel(const fs::path &dir)
     auto *panel = frame->GetPage(0)->GetBenchmarks();
     panel->Move(1, -1); // moving is not a change
     CHECK(plans->GetStatus(0) == "Up to date");
-    panel->SetMet(0, 0, true); // nor is a check
-    CHECK(plans->GetStatus(1) == "Up to date");
+    panel->SetMet(0, 0, true); // nor is a check; but now the plan for it has nothing left to do
+    CHECK(plans->GetStatus(1) == wxString::FromUTF8("Up to date \xC2\xB7 all met"));
     panel->Add({"Cart", {}});
-    CHECK(plans->GetStatus(0) == "1 new benchmark" && plans->GetStatus(1) == "Up to date");
+    CHECK(plans->GetStatus(0) == "1 new benchmark" && plans->GetStatus(1) == wxString::FromUTF8("Up to date \xC2\xB7 all met"));
     panel->Delete(0); // Sign in
     CHECK(plans->GetStatus(0) == "1 benchmark missing, 1 new");
     CHECK(plans->GetStatus(1) == "1 benchmark missing");
@@ -1265,7 +1268,8 @@ void testPlansPanel(const fs::path &dir)
         frame->GetPage(0)->RefreshFromDisk();
     }
     plans->Select(0);
-    CHECK(plans->GetStatus(0).EndsWith(wxString::FromUTF8("\xC2\xB7 3 tests")));
+    CHECK(plans->GetStatus(0).EndsWith(wxString::FromUTF8(" \xC2\xB7 3 tests")));
+    CHECK(!plans->GetStatus(0).Contains(wxString::FromUTF8("\xC3\x82"))); // no garbled separator
     auto *runTests = find<wxButton>(plans, "plan-run-tests");
     CHECK(runTests->IsEnabled());
     dialogs.Expect([](wxDialog *dialog) {
@@ -1370,6 +1374,151 @@ void testVersionControl(const fs::path &dir)
     CHECK(frame->GetTabs()->GetPageCount() == 1);
     if (frame->GetTabs()->GetPageCount() == 1)
         CHECK(find<wxCheckBox>(frame->GetPage(0), "version-control")->GetValue());
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
+bool contains(const std::string &text, const std::string &part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+void testImplementPlan(const fs::path &dir)
+{
+    const fs::path program = core::Git::find();
+    if (program.empty())
+        return;
+    const fs::path folder = dir / L"implement \x0645 ui";
+    fs::create_directories(folder / "tests");
+    const auto gitRun = [&](std::vector<std::wstring> arguments) {
+        arguments.insert(arguments.begin(), {L"-C", folder.wstring()});
+        return core::runProcess(program, arguments, {}, {}).output;
+    };
+    const core::Git git(folder);
+    git.init({});
+    gitRun({L"config", L"user.name", L"Test"});
+    gitRun({L"config", L"user.email", L"test@example.com"});
+    gitRun({L"config", L"commit.gpgsign", L"false"});
+    {
+        const core::Project project(folder);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"Shop", {{"Lists products"}}}, {"Sign in", {{"Works", true}}},
+                                     {"Cart", {{"Adds items"}}}}});
+        const auto table = file.table({0, 0, 1});
+        core::Plan plan{{0, 0, 1}, "", "Build the shop", true, {}, {}, 0, "# Plan", ""};
+        core::acceptChanges(plan, table);
+        plan.tests = {{"tests/cart.cmd", "if exist cart.txt (exit 0) else (exit 1)", {{table.benchmarks.at(2).id, "Adds items"}}}};
+        core::writeTextFile(folder / "tests" / "cart.cmd", "rem");
+        core::PlanStore(project).save(plan);
+        project.setVersionControl(true);
+        git.commitAll("Start", {});
+    }
+    core::writeTextFile(folder / "dirty.txt", "mine");
+
+    const fs::path session = dir / "implement-session.txt";
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({folder});
+    frame->ShowPlans(true);
+    auto *plans = frame->GetPlansPanel();
+    auto *page = frame->GetPage(0);
+    plans->Select(0);
+    auto *implement = find<wxButton>(plans, "plan-implement");
+    CHECK(implement && implement->IsEnabled() && !plans->GetStatus(0).Contains("all met"));
+
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"summary":"Listed them.","problem":"","metrics":[{"metric":"Lists products","met":true,"how":"ran it"}]})",
+                       R"({"summary":"Added a cart.","problem":"","metrics":[]})"};
+    g_agent.onAsk = [&](const core::AgentRequest &request) {
+        core::writeTextFile(folder / (request.conversation.empty() ? "shop.txt" : "cart.txt"), "done");
+    };
+    // The tests first? Skipped.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage().Contains("Run the plan's tests first"));
+        return wxID_NO;
+    });
+    // Changes not committed: the user commits them, and the app checks again.
+    dialogs.Expect([&](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage().Contains("not committed yet"));
+        CHECK(ask->GetExtendedMessage().Contains("dirty.txt"));
+        git.commitAll("Mine", {});
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Let Test Agent implement the plan \"Build the shop\"?");
+        const wxString text = ask->GetExtendedMessage();
+        CHECK(text.Contains("One at a time, in this order:\n    Shop\n    Cart"));
+        CHECK(text.Contains("Already met, so left out:\n    Sign in"));
+        CHECK(text.Contains("Test Agent working notice") && text.Contains("is committed"));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *summary = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(summary && summary->GetMessage().Contains("is fully implemented"));
+        CHECK(summary->GetExtendedMessage().Contains("Shop: Implemented, committed as "));
+        CHECK(summary->GetExtendedMessage().Contains("    Listed them."));
+        CHECK(summary->GetExtendedMessage().Contains("Done is not marked"));
+        return wxID_OK;
+    });
+    click(implement);
+    CHECK(g_agent.requests.size() == 2 && g_agent.requests.at(0).allowWorking);
+    {
+        const auto &rows = page->GetBenchmarks()->GetTable().benchmarks;
+        CHECK(rows.at(0).metricsMet() && rows.at(2).metricsMet() && !rows.at(0).done);
+    }
+    CHECK(contains(gitRun({L"log", L"--format=%s"}), "Implement Cart\nImplement Shop\nMine\nStart"));
+    CHECK(git.changes({}).empty());
+    // Nothing left to implement.
+    plans->Select(0);
+    CHECK(!implement->IsEnabled() && plans->GetStatus(0).Contains("all met"));
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *info = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(info && info->GetMessage().Contains("nothing to implement"));
+        return wxID_OK;
+    });
+    page->ImplementPlan(plans->GetPlans().at(0));
+
+    // Not finished, without version control: the work is left uncommitted.
+    {
+        core::BenchmarkFile file(page->GetProject());
+        auto table = file.table({0, 0, 1});
+        table.benchmarks.push_back({"Pay", {{"Takes cards"}}});
+        file.save({0, 0, 1}, table);
+    }
+    page->RefreshFromDisk();
+    check(find<wxCheckBox>(page, "version-control"), false);
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"summary":"Tried.","problem":"No card reader.","metrics":[{"metric":"Takes cards","met":false,"how":"no reader"}]})"};
+    g_agent.onAsk = [&](const core::AgentRequest &) { core::writeTextFile(folder / "pay.txt", "half"); };
+    dialogs.Expect(wxID_NO); // no tests first
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetExtendedMessage().Contains("Nothing is committed"));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *summary = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(summary && summary->GetMessage() == "0 of 1 benchmark implemented.");
+        CHECK(summary->GetExtendedMessage().Contains("Pay: Not finished: 0 of 1 metrics met"));
+        CHECK(summary->GetExtendedMessage().Contains("Not met: Takes cards (no reader)"));
+        CHECK(summary->GetExtendedMessage().Contains("No card reader."));
+        return wxID_OK;
+    });
+    plans->Select(0);
+    click(implement);
+    CHECK(g_agent.requests.size() == 1);
+    const auto changes = git.changes({});
+    CHECK(std::any_of(changes.begin(), changes.end(), [](const std::string &line) { return contains(line, "pay.txt"); }));
+
+    g_agent.onAsk = nullptr;
+    g_agent.state = core::AgentState::NotInstalled;
+    frame->ShowPlans(false);
     frame->Close();
     wxTheApp->ProcessIdle();
     CHECK(dialogs.AllUsed());
@@ -1576,9 +1725,10 @@ int main(int argc, char **argv)
     testPlans(dir);
     testPlansPanel(dir);
     testVersionControl(dir);
+    testImplementPlan(dir);
     testStopping(dir);
     testUsage(dir);
-    retried([&] { fs::remove_all(dir); });
+    removeTree(dir);
     std::cout << (g_failures ? "FAILED\n" : "All UI tests passed\n");
     return g_failures ? 1 : 0;
 }

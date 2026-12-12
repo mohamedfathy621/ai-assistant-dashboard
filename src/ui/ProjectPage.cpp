@@ -1,6 +1,7 @@
 #include "ui/ProjectPage.h"
 
 #include "core/Git.h"
+#include "core/Implementer.h"
 #include "core/TestRunner.h"
 #include "ui/AgentBar.h"
 
@@ -416,6 +417,198 @@ bool ProjectPage::SetVersionControl(bool on)
         return finish(m_project.versionControl());
     }
     return finish(on);
+}
+
+namespace {
+
+wxString Utf8(const std::string &text)
+{
+    return wxString::FromUTF8(text);
+}
+
+wxString TitlesOf(const std::vector<core::Benchmark> &benchmarks)
+{
+    wxString list;
+    for (const core::Benchmark &benchmark : benchmarks)
+        list += "\n    " + Utf8(benchmark.title);
+    return list;
+}
+
+} // namespace
+
+bool ProjectPage::ImplementPlan(const core::Plan &plan)
+{
+    const wxString title = "Implement plan";
+    const auto remaining = [&] {
+        m_file.refresh();
+        return core::benchmarksToImplement(plan, m_file.table(plan.version));
+    };
+    const auto allMet = [&] {
+        wxMessageDialog(this, "Every benchmark of this plan is met, so there is nothing to implement.", title,
+                        wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        PlansChanged();
+        return false;
+    };
+    if (!m_file.error().empty() || m_file.table(plan.version).done) {
+        wxMessageDialog(this, "This version is done, or its benchmarks cannot be read, so the plan cannot be "
+                              "implemented.", title, wxOK | wxICON_INFORMATION)
+            .ShowModal();
+        return false;
+    }
+    if (remaining().empty())
+        return allMet();
+
+    // Its tests may show that some benchmarks are already met.
+    if (!plan.tests.empty()) {
+        wxMessageDialog ask(this, "Run the plan's tests first, to see which benchmarks are already met?", title,
+                            wxYES_NO | wxCANCEL | wxICON_QUESTION);
+        ask.SetExtendedMessage("Benchmarks whose metrics are all met are not implemented again.");
+        ask.SetYesNoCancelLabels("Run Tests First", "Skip", "Cancel");
+        const int choice = ask.ShowModal();
+        if (choice == wxID_CANCEL)
+            return false;
+        if (choice == wxID_YES)
+            RunTests(plan);
+        if (remaining().empty())
+            return allMet();
+    }
+
+    // Commits should hold only the agent's work.
+    bool commit = m_project.versionControl();
+    const core::Git git(m_project.root());
+    while (commit) {
+        std::vector<std::string> changes;
+        wxString problem;
+        try {
+            if (!git.installed())
+                throw core::GitError("Git is not installed, so nothing can be committed.");
+            bool repository = false;
+            if (!RunWithProgress(this, title, "Looking for changes not yet committed...", [&](std::stop_token stop) {
+                    repository = git.isRepository(stop);
+                    if (repository)
+                        changes = git.changes(stop);
+                }))
+                return false;
+            if (!repository)
+                throw core::GitError("The project folder is no longer a git repository, so nothing can be committed.");
+        } catch (const std::exception &error) {
+            problem = Utf8(error.what());
+        }
+        if (problem.empty() && changes.empty())
+            break;
+        wxMessageDialog ask(this,
+                            problem.empty() ? wxString("The project has changes that are not committed yet.")
+                                            : problem,
+                            title, wxYES_NO | wxCANCEL | wxICON_WARNING);
+        wxString details;
+        if (problem.empty()) {
+            for (std::size_t i = 0; i < changes.size() && i < 12; ++i)
+                details += Utf8(changes[i]) + "\n";
+            if (changes.size() > 12)
+                details += wxString::Format("and %zu more\n", changes.size() - 12);
+            details += "\nCommit or undo them first, so that each commit the app makes holds only the agent's "
+                       "work. Or go on without commits: the agent's work is then left for you to commit.";
+            ask.SetYesNoCancelLabels("Check Again", "Continue Without Commits", "Cancel");
+        } else {
+            details = "The agent's work is then left for you to commit.";
+            ask.SetYesNoCancelLabels("Check Again", "Continue Without Commits", "Cancel");
+        }
+        ask.SetExtendedMessage(details);
+        const int choice = ask.ShowModal();
+        if (choice == wxID_CANCEL)
+            return false;
+        if (choice == wxID_NO)
+            commit = false;
+    }
+
+    if (!m_agentBar.EnsureReady())
+        return false;
+    core::Agent &agent = m_agentBar.GetAgent();
+    const auto todo = remaining();
+    if (todo.empty())
+        return allMet();
+    std::vector<core::Benchmark> met = core::benchmarksOf(plan, m_file.table(plan.version));
+    std::erase_if(met, [](const core::Benchmark &benchmark) { return !benchmark.metricsMet(); });
+
+    const core::ImplementOptions options{PlanRequestFor(plan.version).instructions, m_agentBar.GetModel(), commit};
+    wxString details = "One at a time, in this order:" + TitlesOf(todo) + "\n\n";
+    if (!met.empty())
+        details += "Already met, so left out:" + TitlesOf(met) + "\n\n";
+    details += Utf8(agent.workingNotice()) + "\n\n";
+    details += commit ? "Each benchmark whose metrics are all met is committed. "
+                      : "Nothing is committed: version control is off. ";
+    details += "The work stops at a benchmark that is not finished, and its changes are left for you to review. "
+               "Each benchmark may take up to 30 minutes; Stop ends the work at any time.";
+    wxMessageDialog ask(this,
+                        wxString::Format("Let %s implement the plan \"%s\"?", Utf8(agent.name()), Utf8(plan.title)),
+                        title, wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+    ask.SetExtendedMessage(details);
+    ask.SetYesNoLabels("Implement", "Cancel");
+    if (ask.ShowModal() != wxID_YES)
+        return false;
+
+    if (core::AgentLog *log = agent.log())
+        log->write(core::LogKind::Info, "Implementing the plan \"" + plan.title + "\".");
+    std::vector<core::ImplementStep> steps;
+    wxString failure;
+    try {
+        core::Implementer implementer(agent, m_project, plan, options);
+        RunWithProgress(this, title, "Implementing \"" + Utf8(plan.title) + "\"...",
+                        [&](std::stop_token stop) { steps = implementer.run(stop); });
+    } catch (const std::exception &error) {
+        failure = Utf8(error.what());
+    }
+    m_file.refresh();
+    m_benchmarks->Reload();
+    UpdateVersionList();
+    PlansChanged();
+    if (!failure.empty()) {
+        wxMessageDialog(this, "The plan could not be implemented. " + failure, title, wxOK | wxICON_ERROR)
+            .ShowModal();
+        return false;
+    }
+
+    // What became of each benchmark.
+    const auto left = core::benchmarksToImplement(plan, m_file.table(plan.version));
+    std::size_t implemented = 0;
+    int ownCommits = 0;
+    bool restored = false;
+    wxString report;
+    for (const core::ImplementStep &step : steps) {
+        implemented += step.outcome == core::ImplementStep::Outcome::Implemented;
+        ownCommits += step.agentCommits;
+        restored = restored || step.appFilesRestored;
+        report += Utf8(step.benchmark.title) + ": " + Utf8(core::describe(step)) + "\n";
+        if (!step.summary.empty())
+            report += "    " + Utf8(step.summary) + "\n";
+        for (const core::MetricCheck &check : step.metrics) {
+            if (!check.met)
+                report += "    Not met: " + Utf8(check.metric) + " (" + Utf8(check.how) + ")\n";
+        }
+        if (!step.problem.empty())
+            report += "    " + Utf8(step.problem) + "\n";
+    }
+    if (steps.size() < todo.size()) {
+        std::vector<core::Benchmark> notStarted(todo.begin() + static_cast<std::ptrdiff_t>(steps.size()), todo.end());
+        report += "\nNot started:" + TitlesOf(notStarted) + "\n";
+    }
+    if (ownCommits > 0)
+        report += wxString::Format("\nThe agent made %d commit%s of its own.\n", ownCommits, ownCommits == 1 ? "" : "s");
+    if (restored)
+        report += "\nThe agent changed the app's own files in .ai-dashboard; they were put back.\n";
+    report += "\nDone is not marked: review the work, then mark the benchmarks yourself. What the agent did is in "
+              "the Agent Log.";
+    const bool finished = left.empty();
+    wxMessageDialog summary(this,
+                            finished ? wxString::Format("The plan \"%s\" is fully implemented: every metric of its "
+                                                        "benchmarks is met.", Utf8(plan.title))
+                                     : wxString::Format("%zu of %zu benchmark%s implemented.", implemented, todo.size(),
+                                                        todo.size() == 1 ? "" : "s"),
+                            title, wxOK | (finished ? wxICON_INFORMATION : wxICON_WARNING));
+    summary.SetExtendedMessage(report);
+    summary.ShowModal();
+    return !steps.empty();
 }
 
 void ProjectPage::PlansChanged()

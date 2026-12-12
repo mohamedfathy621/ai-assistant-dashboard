@@ -912,8 +912,7 @@ int wmain(int, wchar_t **argv)
     fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "agy.exe", agy);
     testAntigravitySetup(agy, dir);
     testAntigravityGenerating(agy, dir);
-    std::error_code ec;
-    fs::remove_all(dir, ec);
+    removeTree(dir);
     std::cout << (g_failures ? "FAILED\n" : "All agent tests passed\n");
     return g_failures ? 1 : 0;
 }

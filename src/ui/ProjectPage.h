@@ -61,6 +61,11 @@ public:
     bool RunTests(const core::Plan &plan);
     // Asks first. Returns true if the plan was deleted.
     bool DeletePlan(const core::Plan &plan);
+    // Lets the agent implement the plan's benchmarks that are not yet met,
+    // after offering to run its tests first and, with version control, asking
+    // the user to deal with uncommitted changes. Returns true if the agent
+    // worked on it.
+    bool ImplementPlan(const core::Plan &plan);
     // Turns committing the agent's work with git on or off. Turning it on
     // needs git, and offers to create a repository if there is none. Returns
     // whether it is on afterwards.
