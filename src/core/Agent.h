@@ -50,6 +50,8 @@ struct AgentRequest {
     // plan. Commands run with the user's own permissions, so they are not kept
     // inside the folder. Pushing is refused. Implies allowReading.
     bool allowWorking = false;
+    // Ends the work with an error if it takes longer; 0 for no limit.
+    std::chrono::milliseconds timeLimit{0};
 };
 
 struct AgentReply {

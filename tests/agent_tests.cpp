@@ -7,6 +7,7 @@
 #include "core/Plans.h"
 #include "core/Process.h"
 #include "core/Git.h"
+#include "core/Implementer.h"
 #include "core/TestRunner.h"
 #include "core/TestWriter.h"
 #include "core/TextFile.h"
@@ -14,6 +15,7 @@
 #include <windows.h>
 
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -634,6 +636,201 @@ void testGit(const fs::path &dir)
     CHECK(contains(errorOf([&] { none.head({}); }), "Git is not installed"));
 }
 
+// An agent run in the tests' own process, whose work is a function: it can
+// change files as a real agent would.
+class ScriptedAgent : public core::Agent
+{
+public:
+    std::deque<std::function<std::string(const core::AgentRequest &)>> work; // returns the reply's JSON
+    std::vector<core::AgentRequest> requests;
+
+    std::string id() const override { return "scripted"; }
+    std::string name() const override { return "Scripted"; }
+    std::string installNotice() const override { return {}; }
+    std::string signInNotice() const override { return {}; }
+    std::string readingNotice() const override { return {}; }
+    std::string workingNotice() const override { return {}; }
+    core::AgentStatus status(std::stop_token) override { return {core::AgentState::Ready, {}}; }
+    void install(std::stop_token) override {}
+    void signIn(std::stop_token) override {}
+    void signOut(std::stop_token) override {}
+    std::vector<core::AgentModel> models(std::stop_token) override { return {}; }
+    std::vector<core::UsageLimit> usage(std::stop_token) override { return {}; }
+    core::AgentReply ask(const core::AgentRequest &request, std::stop_token) override
+    {
+        requests.push_back(request);
+        CHECK(!work.empty());
+        if (work.empty())
+            throw core::AgentError("No more work.");
+        const auto next = std::move(work.front());
+        work.pop_front();
+        return {next(request), "conversation-" + std::to_string(requests.size())};
+    }
+};
+
+std::string implemented(const std::string &metrics, const std::string &problem = "")
+{
+    return R"({"summary":"Did the work.","problem":")" + problem + R"(","metrics":)" + metrics + "}";
+}
+
+void testImplementing(const fs::path &dir)
+{
+    const fs::path program = core::Git::find();
+    if (program.empty())
+        return; // testGit says so
+    const fs::path root = dir / L"implement \x0645";
+    fs::create_directories(root / "tests");
+    const auto gitRun = [&](std::vector<std::wstring> arguments) {
+        arguments.insert(arguments.begin(), {L"-C", root.wstring()});
+        return core::runProcess(program, arguments, {}, {}).output;
+    };
+    const core::Git git(root);
+    git.init({});
+    gitRun({L"config", L"user.name", L"Test"});
+    gitRun({L"config", L"user.email", L"test@example.com"});
+    gitRun({L"config", L"commit.gpgsign", L"false"});
+
+    const core::Project project(root);
+    core::BenchmarkFile file(project);
+    file.save({1, 0, 0}, {false, {{"Shop", {{"Lists products"}, {"Shows prices"}}},
+                                 {"Sign in", {{"Works", true}}},
+                                 {"Cart", {{"Adds items"}}},
+                                 {"Pay", {{"Takes cards"}}},
+                                 {"Ship", {{"Sends parcels"}}}}});
+    auto table = file.table({1, 0, 0});
+    core::Plan plan{{1, 0, 0}, "", "Shop plan", true, {}, {}, 0, "# Plan\n1. Build the shop.", ""};
+    core::acceptChanges(plan, table);
+    plan.tests = {{"tests/cart.cmd", "if exist cart.txt (exit 0) else (exit 1)", {{table.benchmarks.at(2).id, "Adds items"}}}};
+    core::writeTextFile(root / "tests" / "cart.cmd", "rem");
+    core::PlanStore(project).save(plan);
+    CHECK(git.commitAll("Start", {}).size() > 0);
+
+    // Only benchmarks with a metric not yet met.
+    auto todo = core::benchmarksToImplement(plan, table);
+    CHECK(todo.size() == 4 && todo.at(0).title == "Shop" && todo.at(1).title == "Cart");
+
+    core::AgentLog log;
+    ScriptedAgent agent;
+    agent.setLog(&log);
+    // Shop: done, but it also meddles with the app's files.
+    agent.work.push_back([&](const core::AgentRequest &) {
+        core::writeTextFile(root / "shop.txt", "shop");
+        core::writeTextFile(project.benchmarksFile(), "{}");
+        core::writeTextFile(root / ".ai-dashboard" / "extra.txt", "x");
+        return implemented(R"([{"metric":"Lists products","met":true,"how":"ran it"},)"
+                           R"({"metric":"Shows prices","met":true,"how":"looked"}])");
+    });
+    // Cart: says it is not met, but the plan's test passes; and it commits itself.
+    agent.work.push_back([&](const core::AgentRequest &) {
+        core::writeTextFile(root / "cart.txt", "cart");
+        core::writeTextFile(root / "own.txt", "own");
+        gitRun({L"add", L"own.txt"});
+        gitRun({L"commit", L"-q", L"-m", L"Agent's own"});
+        return implemented(R"([{"metric":"Adds items","met":false,"how":"not sure"}])");
+    });
+    // Pay: not finished, so the work stops there and Ship is not started.
+    agent.work.push_back([&](const core::AgentRequest &) {
+        core::writeTextFile(root / "pay.txt", "half");
+        return implemented(R"([{"metric":"Takes cards","met":false,"how":"no card reader"}])", "No card reader.");
+    });
+
+    core::ImplementOptions options{"Build a shop.", "agent-model", true, std::chrono::minutes(5)};
+    auto steps = core::Implementer(agent, project, plan, options).run({});
+    using Outcome = core::ImplementStep::Outcome;
+    CHECK(steps.size() == 3 && agent.work.empty());
+    CHECK(steps.at(0).outcome == Outcome::Implemented && !steps.at(0).commit.empty());
+    CHECK(steps.at(0).appFilesRestored && steps.at(0).summary == "Did the work.");
+    CHECK(steps.at(0).metrics.size() == 2 && steps.at(0).metrics.at(0).how == "ran it");
+    CHECK(steps.at(1).outcome == Outcome::Implemented && steps.at(1).agentCommits == 1);
+    CHECK(steps.at(1).metrics.at(0).met && steps.at(1).metrics.at(0).how == "the tests passed");
+    CHECK(steps.at(1).tests.size() == 1 && steps.at(1).tests.at(0).outcome == core::TestResult::Outcome::Passed);
+    CHECK(steps.at(2).outcome == Outcome::NotFinished && steps.at(2).commit.empty());
+    CHECK(steps.at(2).problem == "No card reader.");
+    CHECK(core::describe(steps.at(2)) == "Not finished: 0 of 1 metrics met");
+    CHECK(core::describe(steps.at(0)).starts_with("Implemented, committed as "));
+
+    // The app's files were put back, then the metrics marked; never Done.
+    CHECK(!fs::exists(root / ".ai-dashboard" / "extra.txt"));
+    file.refresh();
+    table = file.table({1, 0, 0});
+    CHECK(table.benchmarks.size() == 5 && table.benchmarks.at(0).metricsMet() && table.benchmarks.at(2).metricsMet());
+    CHECK(!table.benchmarks.at(3).metricsMet() && !table.benchmarks.at(0).done);
+    CHECK(contains(gitRun({L"log", L"--format=%s"}), "Implement Cart\nAgent's own\nImplement Shop\nStart"));
+    CHECK(contains(gitRun({L"log", L"-1", L"--format=%B", steps.at(0).commit.size() ? std::wstring(L"HEAD~2") : L"HEAD"}),
+                   "Did the work.\n\nPlan: Shop plan"));
+    // The unfinished work is left for the user, uncommitted.
+    const auto changes = git.changes({});
+    CHECK(changes.size() == 1); // pay.txt: its metric stayed as it was
+    CHECK(std::any_of(changes.begin(), changes.end(), [](const std::string &line) { return contains(line, "pay.txt"); }));
+
+    // One conversation; the first prompt has the plan and rules, then only the next benchmark.
+    CHECK(agent.requests.size() == 3);
+    const auto &first = agent.requests.at(0);
+    CHECK(first.allowWorking && first.timeLimit == std::chrono::minutes(5) && first.model == "agent-model");
+    CHECK(first.conversation.empty() && agent.requests.at(1).conversation == "conversation-1");
+    CHECK(contains(first.prompt, "Do not commit, push") && contains(first.prompt, ".ai-dashboard"));
+    CHECK(contains(first.prompt, "already met:\n- Sign in\n"));
+    CHECK(contains(first.prompt, "<plan>\n# Plan\n1. Build the shop.\n</plan>"));
+    CHECK(contains(first.prompt, "<instructions>\nBuild a shop.\n</instructions>"));
+    CHECK(contains(first.prompt, "\"title\": \"Shop\"") && !contains(first.prompt, "tests/cart.cmd"));
+    CHECK(!contains(agent.requests.at(1).prompt, "<plan>") && contains(agent.requests.at(1).prompt, "next one"));
+    CHECK(contains(agent.requests.at(1).prompt, "- tests/cart.cmd: if exist cart.txt"));
+    std::string errors;
+    for (const core::LogEntry &entry : log.entries())
+        if (entry.kind == core::LogKind::Error)
+            errors += entry.text + "\n";
+    CHECK(contains(errors, ".ai-dashboard; they were put back") && contains(errors, "commits of its own"));
+
+    // Problems and stopping end the work, with the app's files put back.
+    git.commitAll("Pay so far", {});
+    plan.benchmarks.clear();
+    plan.allBenchmarks = true;
+    agent.requests.clear();
+    agent.work.push_back([&](const core::AgentRequest &) -> std::string {
+        core::writeTextFile(project.benchmarksFile(), "{}");
+        throw core::AgentError("The agent broke.");
+    });
+    options.commit = false;
+    steps = core::Implementer(agent, project, plan, options).run({});
+    CHECK(steps.size() == 1 && steps.at(0).outcome == Outcome::Failed && steps.at(0).problem == "The agent broke.");
+    CHECK(steps.at(0).appFilesRestored && core::describe(steps.at(0)) == "Failed");
+    agent.work.push_back([&](const core::AgentRequest &) -> std::string { throw core::Cancelled(); });
+    steps = core::Implementer(agent, project, plan, options).run({});
+    CHECK(steps.size() == 1 && steps.at(0).outcome == Outcome::Stopped);
+    agent.work.push_back([&](const core::AgentRequest &) -> std::string { return "not json"; });
+    steps = core::Implementer(agent, project, plan, options).run({});
+    CHECK(steps.size() == 1 && contains(steps.at(0).problem, "could not be used"));
+    file.refresh();
+    CHECK(file.error().empty() && file.table({1, 0, 0}).benchmarks.size() == 5);
+    CHECK(git.changes({}).empty()); // nothing was committed or left behind
+
+    // Without commits, an implemented benchmark is still marked, not committed.
+    agent.work.push_back([&](const core::AgentRequest &) {
+        return implemented(R"([{"metric":"Takes cards","met":true,"how":"ok"}])");
+    });
+    agent.work.push_back([&](const core::AgentRequest &) {
+        return implemented(R"([{"metric":"Something else","met":true,"how":"ok"}])");
+    });
+    steps = core::Implementer(agent, project, plan, options).run({});
+    CHECK(steps.size() == 2 && steps.at(0).outcome == Outcome::Implemented && steps.at(0).commit.empty());
+    CHECK(steps.at(1).outcome == Outcome::NotFinished);
+    CHECK(steps.at(1).metrics.at(0).how == "not reported by the agent");
+    CHECK(git.changes({}).size() == 1); // the metrics marked
+    CHECK(core::describe(steps.at(0)) == "Implemented");
+
+    // A done version cannot be implemented.
+    file.refresh();
+    table = file.table({1, 0, 0});
+    for (core::Benchmark &benchmark : table.benchmarks)
+        for (std::size_t i = 0; i < benchmark.metrics.size(); ++i)
+            benchmark.setMet(i, true);
+    for (core::Benchmark &benchmark : table.benchmarks)
+        benchmark.done = benchmark.reviewed = benchmark.merged = true;
+    table.done = true;
+    file.save({1, 0, 0}, table);
+    CHECK(contains(errorOf([&] { core::Implementer(agent, project, plan, options).run({}); }), "version is done"));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -704,6 +901,7 @@ int wmain(int, wchar_t **argv)
     testTestPaths();
     testRunningTests(dir);
     testGit(dir);
+    testImplementing(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

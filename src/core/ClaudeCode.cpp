@@ -274,6 +274,7 @@ AgentReply ClaudeCode::ask(const AgentRequest &request, std::stop_token stop)
     options.input = request.prompt;
     options.removedVariables = kApiKeyVariables;
     options.folder = request.folder;
+    options.timeout = request.timeLimit;
     const bool reading = request.allowReading || request.allowWorking;
     if (!reading) {
         // Start outside the project, so that nothing about it is picked up.

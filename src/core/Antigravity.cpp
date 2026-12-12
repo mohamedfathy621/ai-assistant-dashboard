@@ -315,6 +315,7 @@ AgentReply Antigravity::ask(const AgentRequest &request, std::stop_token stop)
     ProcessOptions options;
     options.input = Json{{"event", "user"}, {"message", {{"content", request.prompt}}}}.dump() + "\n";
     options.removedVariables = kApiKeyVariables;
+    options.timeout = request.timeLimit;
     // Without permission, start outside the project, so that nothing about it is
     // picked up.
     const bool reading = request.allowReading || request.allowWorking;
