@@ -7,6 +7,7 @@
 #include "core/Plans.h"
 #include "core/Process.h"
 #include "core/Evaluator.h"
+#include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Implementer.h"
 #include "core/TestRunner.h"
@@ -904,6 +905,89 @@ void testEvaluating(const fs::path &claudeProgram, const fs::path &agyProgram, c
     CHECK(core::applyVerdicts(table, again) == 0 && !table.benchmarks.at(1).metrics.at(0).met);
 }
 
+void testFullStack(const fs::path &dir)
+{
+    // Folder names from the title, in any language.
+    CHECK(core::partFolder("My Shop", core::Part::Frontend) == "my-shop-frontend");
+    CHECK(core::partFolder("  Shop_2 -- API! ", core::Part::Backend) == "shop-2-api-backend");
+    CHECK(core::partFolder("\xD9\x85\xD8\xAA\xD8\xAC\xD8\xB1 One", core::Part::Frontend) ==
+          "\xD9\x85\xD8\xAA\xD8\xAC\xD8\xB1-one-frontend");
+    CHECK(core::partFolder("!!!", core::Part::Backend) == "project-backend");
+    CHECK(core::titleProblem("My Shop") == std::nullopt);
+    CHECK(core::titleProblem("  ").has_value() && core::titleProblem("a/b").has_value());
+    CHECK(core::titleProblem("shop.").has_value() && core::titleProblem("con").has_value());
+    CHECK(core::titleProblem("COM1.txt").has_value() && !core::titleProblem("Console").has_value());
+
+    // Creating: the root, both parts with AGENTS.md and their own repositories.
+    const fs::path parent = dir / L"full \x0645 stack";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, " My Shop ", gitProblem);
+    CHECK(root == parent / "My Shop" && gitProblem.empty());
+    const core::Project rootProject(root);
+    const auto stack = core::fullStackOf(rootProject);
+    CHECK(stack && stack->title == "My Shop" && stack->frontend == "my-shop-frontend" &&
+          stack->backend == "my-shop-backend");
+    CHECK(!core::partOf(rootProject) && !rootProject.versionControl());
+    CHECK(!core::Git(root).isRepository({})); // only the parts are repositories
+    const fs::path front = core::partPath(rootProject, *stack, core::Part::Frontend);
+    const fs::path back = core::partPath(rootProject, *stack, core::Part::Backend);
+    CHECK(front == root / "my-shop-frontend" && back == root / "my-shop-backend");
+    for (const fs::path &part : {front, back}) {
+        CHECK(fs::exists(part / ".git") && core::Project(part).versionControl());
+        CHECK(!core::fullStackOf(core::Project(part)));
+    }
+    const auto frontPart = core::partOf(core::Project(front));
+    CHECK(frontPart && frontPart->part == core::Part::Frontend && frontPart->other == "my-shop-backend" &&
+          frontPart->title == "My Shop");
+    CHECK(core::partOf(core::Project(back))->part == core::Part::Backend);
+    const std::string agents = core::readTextFile(core::agentsFile(front));
+    CHECK(agents.starts_with("# My Shop: Frontend\n"));
+    CHECK(contains(agents, "The backend is a separate project in `../my-shop-backend`"));
+    CHECK(contains(agents, "changes only the files in this folder. Do not change the backend"));
+    CHECK(contains(agents, "## Summary") && core::summaryOf(agents).empty());
+    // Always a new folder.
+    CHECK(contains(errorOf([&] { core::createFullStack(parent, "My Shop", gitProblem); }), "already exists"));
+    CHECK(contains(errorOf([&] { core::createFullStack(parent, "a|b", gitProblem); }), "cannot contain"));
+    CHECK(contains(errorOf([&] { core::createFullStack(parent / "missing", "X", gitProblem); }), "does not exist"));
+
+    // The summary: replaced in place, keeping the comment and what follows.
+    std::string edited = core::withSummary(agents, "The frontend shows **products**.\n");
+    CHECK(core::summaryOf(edited) == "The frontend shows **products**.");
+    CHECK(contains(edited, "<!-- What the backend needs to know") && contains(edited, "## Rules for agents"));
+    edited = core::withSummary(edited + "\n## Later\n\nKept.\n", "Second.");
+    CHECK(core::summaryOf(edited) == "Second." && contains(edited, "## Later\n\nKept.\n"));
+    CHECK(core::summaryOf(core::withSummary("# Mine\n", "Added.")) == "Added.");
+    CHECK(core::summaryOf(core::withSummary(agents, " ")).empty());
+
+    CHECK(!core::summaryUpdate(core::Project(back)));
+    core::saveSummary(core::Project(back), "GET /products returns the list.", "abc123");
+    const auto update = core::summaryUpdate(core::Project(back));
+    CHECK(update && update->commit == "abc123" &&
+          std::chrono::system_clock::now() - update->when < std::chrono::minutes(1));
+    CHECK(core::summaryOf(core::readTextFile(core::agentsFile(back))) == "GET /products returns the list.");
+    CHECK(core::Project(back).versionControl()); // other settings kept
+
+    // What agents get: both parts' AGENTS.md, this part's marked.
+    std::string names;
+    const std::string context = core::sharedContext(front, &names);
+    CHECK(contains(context, "This project is the frontend of the full stack project \"My Shop\""));
+    CHECK(contains(context, "Do not read or change the backend's files"));
+    CHECK(contains(context, "<agents-file part=\"frontend\" path=\"AGENTS.md\" this-project=\"yes\">\n# My Shop: Frontend"));
+    CHECK(contains(context, "<agents-file part=\"backend\" path=\"../my-shop-backend/AGENTS.md\">"));
+    CHECK(contains(context, "GET /products returns the list."));
+    CHECK(names == "AGENTS.md, ../my-shop-backend/AGENTS.md");
+    const std::string atRoot = core::sharedContext(root);
+    CHECK(contains(atRoot, "root of the full stack project \"My Shop\"") &&
+          contains(atRoot, "path=\"my-shop-frontend/AGENTS.md\"") && contains(atRoot, "GET /products"));
+    CHECK(core::sharedContext(parent).empty());
+    // Long files are cut; a missing one says so.
+    core::writeTextFile(core::agentsFile(back), std::string(30000, 'x'));
+    CHECK(contains(core::sharedContext(front), "was left out") && core::sharedContext(front).size() < 25000);
+    fs::remove(core::agentsFile(back));
+    CHECK(contains(core::sharedContext(front), "(This file is missing.)"));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -975,6 +1059,7 @@ int wmain(int, wchar_t **argv)
     testRunningTests(dir);
     testGit(dir);
     testImplementing(dir);
+    testFullStack(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);
