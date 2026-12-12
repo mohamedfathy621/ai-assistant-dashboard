@@ -13,8 +13,10 @@ The roadmap is in [archticure.md](archticure.md).
 - Mark a version as done when every check is made, then start the next one.
 - Reopen the last folders on startup.
 - Optionally, let an AI agent suggest benchmarks from the instructions, write plans of
-  action for meeting them, suggest benchmarks from a plan, and write tests that check
-  the metrics.
+  action for meeting them, suggest benchmarks from a plan, write tests that check the
+  metrics, and implement a plan.
+- Optionally, commit each benchmark the agent implements with git, and tag each version
+  that is done.
 
 Everything is saved inside the project, where agents can read it too:
 
@@ -22,6 +24,7 @@ Everything is saved inside the project, where agents can read it too:
     <project>/.ai-dashboard/benchmarks.json           after every change
     <project>/.ai-dashboard/plans/V-0.0.1/<id>.md     a saved plan's text
     <project>/.ai-dashboard/plans/V-0.0.1/<id>.json   its title and the benchmarks it is for
+    <project>/.ai-dashboard/project.json              whether to commit with git
 
 ```json
 {
@@ -135,17 +138,68 @@ are for and their status. With a plan selected:
   is marked met when every test that checks it passes, and not met when one fails. Tests
   only change **Met**: marking a benchmark done is still up to you, and a version that is
   done is not changed. Each test may run for up to 10 minutes, and **Stop** ends it.
+- **Implement...** lets the agent carry out the plan; see below. It is off when every
+  benchmark of the plan is already met, and the status then says "all met".
 - **Delete** deletes the plan, after asking; its benchmarks and test files are kept.
 
 Only run tests you have read: the commands run with your own permissions, like any
 command you type.
 
+## Implementing a plan
+
+**Implement...** in the Plans panel lets the agent do the plan's work: it changes the
+project's files and runs commands, such as builds and tests. Before it starts:
+
+1. If the plan has tests, you can run them first, to find benchmarks that are already
+   met. Those are left out, and the agent is told to keep them working.
+2. With version control on, changes that are not committed yet are listed. Commit or
+   undo them and press **Check Again**, so that each commit the app makes holds only the
+   agent's work, or continue without commits.
+3. A last question shows which benchmarks the agent will work on, in order, and what it
+   is allowed to do.
+
+The agent then works on one benchmark at a time, in one conversation, and the Agent Log
+shows what it does. After each benchmark the app:
+
+- puts back its own files in `.ai-dashboard` if the agent changed them;
+- runs the plan's tests for that benchmark, if there are any;
+- marks the benchmark's metrics: by the tests where there are any, and otherwise as the
+  agent reports, with how it checked them;
+- with version control on, commits the work as "Implement <benchmark>" once every metric
+  is met.
+
+The work stops at a benchmark that is not finished, so that later work is not built on it,
+and its changes are left for you to review, uncommitted. Each benchmark may take up to 30
+minutes, and **Stop** ends the work at any time. At the end, a summary says what became of
+each benchmark. The plan is fully implemented when every metric of its benchmarks is met.
+**Done** is never marked by the app: review the work and mark it yourself.
+
+Commands the agent runs have your own permissions, and are not kept inside the project.
+Only implement plans in projects you trust, and check the agent's work before you push it.
+Both agents are refused `git push`. Claude Code is also refused `git commit`; Antigravity
+is told not to commit but cannot be refused, so the summary says if it made commits of its
+own.
+
+## Version control
+
+**Commit with git**, next to the version list, turns version control on for the project;
+the choice is saved in the project. It needs [git](https://git-scm.com) to be installed,
+and offers to run `git init` if the folder is not a repository yet. Git also needs your
+name and email (`git config --global user.name` and `user.email`) before it can commit.
+
+With it on, each benchmark the agent implements is committed, and marking a version done
+tags the latest commit with the version, such as `V-1.0.6`. A tag that is already on
+another commit is never moved, and the app tells you how to move it yourself. The app
+never pushes and never rewrites history. Everything in the project folder is committed, so
+keep a `.gitignore` for files such as build output.
+
 The agent receives the version's instructions, its benchmarks, any plan it is asked to
-change or use, and your answers and feedback. It can only read project files if you allow
-it, and it can never run commands or write files itself. Agents always work with your own plan: API keys set in the environment
+change or use, and your answers and feedback. Except when it implements a plan, it can
+only read project files if you allow it, and it can never run commands or write files
+itself. Agents always work with your own plan: API keys set in the environment
 (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY` and similar) are hidden from them.
 
-The two agents protect your files in different ways:
+Apart from implementing, the two agents protect your files in different ways:
 
 - Claude Code is started so that it cannot change files at all. When you allow reading,
   it may only use its tools for reading and searching files, and only in the project.
