@@ -113,7 +113,13 @@ V-1.0.7
 2- plan panel should have agent evaluate which launches an agent to evalute what bench marks are met for this plan
 
 V-1.1.0
-8- should contain a linked projects option for full stack projects
+1- there should be an option to start a full stack project , starting a full stack project will take a title for the project and will create two folders in the project folder one for back end and one for the front end
+
+2- there should be a constant agents.md file created inside each of the front end and the back end folders when the project is created to specify to agents how to deal with this project and wehre the backend is located and where the front end is located to make working with both of them easier
+
+3- full stack projects automatically init get repos inside each the front end and the back end
+
+4- when opening a project folder it should automatically open a tab for each the front and the back end
 
 V-1.2.0
 9- should contain specific front end options
