@@ -70,6 +70,7 @@ std::string failure(const std::string &fields)
 bool g_planSchema = false; // the answer asked for is a plan
 bool g_testSchema = false; // the answer asked for is test files
 bool g_evalSchema = false; // the answer asked for is verdicts on metrics
+bool g_summarySchema = false; // the answer asked for is a full stack part's summary
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
@@ -99,6 +100,13 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    // A part's summary, with headings too big for its section.
+    if (g_summarySchema) {
+        std::cout << reply(mode == "no-summary" ? R"({"partSummary":" "})"
+                                                 : R"({"partSummary":"# API\n\n- `GET /products` lists them.\n\n```\n## not a heading\n```\n## Running\n\n`npm start`"})");
+        return 0;
+    }
 
     // Verdicts on a plan's metrics: in another order, once twice, and some for
     // metrics that do not exist.
@@ -309,5 +317,8 @@ int wmain(int argc, wchar_t **argv)
                                [](const std::wstring &argument) { return argument.find(L"\"tests\"") != std::wstring::npos; });
     g_evalSchema = std::any_of(arguments.begin(), arguments.end(),
                                [](const std::wstring &argument) { return argument.find(L"\"verdicts\"") != std::wstring::npos; });
+    g_summarySchema = std::any_of(arguments.begin(), arguments.end(), [](const std::wstring &argument) {
+        return argument.find(L"\"partSummary\"") != std::wstring::npos;
+    });
     return answerPrompt(mode, prompt);
 }

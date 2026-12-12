@@ -77,6 +77,7 @@ Json failure(const std::string &error)
 
 bool g_planSchema = false; // the answer asked for is a plan
 bool g_evalSchema = false; // the answer asked for is verdicts on metrics
+bool g_summarySchema = false; // the answer asked for is a full stack part's summary
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
@@ -106,6 +107,11 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    if (g_summarySchema) {
+        printResult(success(R"({"partSummary":"# API\n\n- `GET /products` lists them.\n\n```\n## not a heading\n```\n## Running\n\n`npm start`"})"));
+        return 0;
+    }
 
     if (g_evalSchema) {
         printResult(success(
@@ -235,5 +241,8 @@ int wmain(int argc, wchar_t **argv)
                                [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
     g_evalSchema = std::any_of(arguments.begin(), arguments.end(),
                                [](const std::wstring &argument) { return argument.find(L"\"verdicts\"") != std::wstring::npos; });
+    g_summarySchema = std::any_of(arguments.begin(), arguments.end(), [](const std::wstring &argument) {
+        return argument.find(L"\"partSummary\"") != std::wstring::npos;
+    });
     return answerPrompt(mode, prompt);
 }

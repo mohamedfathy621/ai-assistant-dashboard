@@ -28,6 +28,7 @@ add_library(dashboard_core STATIC
     src/core/Project.cpp
     src/core/Session.cpp
     src/core/Settings.cpp
+    src/core/SummaryWriter.cpp
     src/core/TextFile.cpp)
 target_include_directories(dashboard_core PUBLIC src)
 target_include_directories(dashboard_core SYSTEM PRIVATE third_party)

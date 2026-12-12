@@ -8,6 +8,7 @@
 #include "core/Process.h"
 #include "core/Evaluator.h"
 #include "core/FullStack.h"
+#include "core/SummaryWriter.h"
 #include "core/Git.h"
 #include "core/Implementer.h"
 #include "core/TestRunner.h"
@@ -1062,6 +1063,49 @@ void testSharedContext(const fs::path &fake, const fs::path &dir)
     CHECK(!contains(agent.requests.at(1).prompt, "<full-stack-project>"));
 }
 
+void testWritingSummaries(const fs::path &claudeProgram, const fs::path &agyProgram, const fs::path &dir)
+{
+    const fs::path parent = dir / L"summary \x0645";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const core::Project back(root / "shop-backend");
+    core::ClaudeCode claude({[claudeProgram] { return claudeProgram; }, claudeProgram, {}});
+    core::Antigravity agy({[agyProgram] { return agyProgram; }, agyProgram, {}});
+    using Agent = std::pair<core::Agent *, fs::path>;
+    const Agent agents[] = {{&claude, claudeProgram}, {&agy, agyProgram}};
+    for (const auto &[agent, program] : agents) {
+        const fs::path calls = program.parent_path() / "calls.txt";
+        retried([&] { fs::remove(calls); });
+        core::writeTextFile(program.parent_path() / "mode.txt", "ready");
+        const std::string summary = core::SummaryWriter(*agent, back, "a-model").write("Mention \"auth\"", {});
+        // Headings kept inside the section, except in code.
+        CHECK(summary == "### API\n\n- `GET /products` lists them.\n\n```\n## not a heading\n```\n### Running\n\n`npm start`");
+        const std::string log = core::readTextFile(calls);
+        CHECK(contains(log, "The current folder is the backend of the full stack project \"Shop\""));
+        CHECK(contains(log, "every endpoint") && contains(log, "Do not change, create or delete any files"));
+        CHECK(contains(log, "<user-request>\nMention \"auth\"\n</user-request>") && !contains(log, "<current-summary>"));
+        CHECK(!contains(log, "<full-stack-project>")); // this part only
+        CHECK(contains(log, "[--model] [a-model]") && contains(log, "shop-backend\n"));
+        CHECK(!contains(log, "accept-edits") && !contains(log, "command(*)\"]}"));
+    }
+    // Updating: the current summary is kept in mind; the frontend's rules differ.
+    core::saveSummary(back, "GET /old", "");
+    const fs::path calls = claudeProgram.parent_path() / "calls.txt";
+    retried([&] { fs::remove(calls); });
+    core::SummaryWriter(claude, back).write("", {});
+    CHECK(contains(core::readTextFile(calls), "<current-summary>\nGET /old\n</current-summary>"));
+    retried([&] { fs::remove(calls); });
+    core::SummaryWriter(claude, core::Project(root / "shop-frontend")).write("", {});
+    CHECK(contains(core::readTextFile(calls), "each request it makes"));
+    core::writeTextFile(claudeProgram.parent_path() / "mode.txt", "no-summary");
+    CHECK(contains(errorOf([&] { core::SummaryWriter(claude, back).write("", {}); }), "did not write a summary"));
+    core::writeTextFile(claudeProgram.parent_path() / "mode.txt", "ready");
+    CHECK(contains(errorOf([&] { core::SummaryWriter(claude, core::Project(root)).write("", {}); }),
+                   "not a part of a full stack project"));
+    CHECK(core::summaryOf(core::readTextFile(core::agentsFile(back.root()))) == "GET /old"); // not saved by it
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -1146,6 +1190,7 @@ int wmain(int, wchar_t **argv)
     testAntigravitySetup(agy, dir);
     testAntigravityGenerating(agy, dir);
     testEvaluating(fake, agy, dir);
+    testWritingSummaries(fake, agy, dir);
     removeTree(dir);
     std::cout << (g_failures ? "FAILED\n" : "All agent tests passed\n");
     return g_failures ? 1 : 0;
