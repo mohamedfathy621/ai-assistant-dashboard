@@ -6,6 +6,7 @@
 #include "core/PlanGenerator.h"
 #include "core/Plans.h"
 #include "core/Process.h"
+#include "core/Evaluator.h"
 #include "core/Git.h"
 #include "core/Implementer.h"
 #include "core/TestRunner.h"
@@ -847,6 +848,62 @@ void testImplementing(const fs::path &dir)
     CHECK(contains(errorOf([&] { core::Implementer(agent, project, plan, options).run({}); }), "version is done"));
 }
 
+void testEvaluating(const fs::path &claudeProgram, const fs::path &agyProgram, const fs::path &dir)
+{
+    const fs::path project = dir / L"evaluate \x0645";
+    fs::create_directories(project);
+    std::vector<core::Benchmark> benchmarks = {{"Shop", {{"Lists products"}, {"Shows prices", true}}},
+                                               {"Sign in", {{"Works", true}}}};
+    benchmarks.at(0).id = "b-shop";
+    benchmarks.at(1).id = "b-sign";
+    core::Plan plan{{1, 0, 0}, "", "Shop", true, {}, {}, 0, "# Plan\n1. Build the shop.", ""};
+    using Agent = std::pair<core::Agent *, fs::path>;
+    core::ClaudeCode claude({[claudeProgram] { return claudeProgram; }, claudeProgram, {}});
+    core::Antigravity agy({[agyProgram] { return agyProgram; }, agyProgram, {}});
+    const Agent agents[] = {{&claude, claudeProgram}, {&agy, agyProgram}};
+    for (const auto &[agent, program] : agents) {
+        const fs::path calls = program.parent_path() / "calls.txt";
+        retried([&] { fs::remove(calls); });
+        core::writeTextFile(program.parent_path() / "mode.txt", "ready");
+        const auto evaluation =
+            core::Evaluator(*agent, project, "a-model").evaluate("Build \"a shop\"", plan, benchmarks, {});
+        // Only real metrics, once each, in the benchmarks' order; none for Shows prices.
+        CHECK(evaluation.verdicts.size() == 2);
+        CHECK(evaluation.verdicts.at(0).benchmark == "b-shop" && evaluation.verdicts.at(0).metric == "Lists products");
+        CHECK(evaluation.verdicts.at(0).met && evaluation.verdicts.at(0).reason == "shop.py lists them.");
+        CHECK(evaluation.verdicts.at(1).metric == "Works" && !evaluation.verdicts.at(1).met);
+        CHECK(evaluation.notes == "Payment needs a person to check.");
+        const std::string log = core::readTextFile(calls);
+        CHECK(contains(log, "Do not change, create or delete any files") && contains(log, "\"id\": \"b-shop\""));
+        CHECK(contains(log, "\"Shows prices\"") && !contains(log, "\"met\": true")); // judged afresh
+        CHECK(contains(log, "<plan>\n# Plan\n1. Build the shop.\n</plan>") && contains(log, "Build \"a shop\""));
+        CHECK(contains(log, "[--model] [a-model]"));
+        const std::u8string name = project.filename().u8string();
+        CHECK(contains(log, std::string(name.begin(), name.end()) + "\n")); // it reads the project
+        // Reading only: no editing tools, no commands.
+        CHECK(!contains(log, "Edit") && !contains(log, "accept-edits") && !contains(log, "command(*)\"]}"));
+    }
+    CHECK(contains(core::readTextFile(claudeProgram.parent_path() / "calls.txt"), "[--tools] [Read,Glob,Grep]"));
+    CHECK(contains(core::readTextFile(agyProgram.parent_path() / "calls.txt"), "request-review"));
+    core::writeTextFile(claudeProgram.parent_path() / "mode.txt", "no-verdicts");
+    CHECK(contains(errorOf([&] { core::Evaluator(claude, project).evaluate("", plan, benchmarks, {}); }),
+                   "did not judge any of the plan's metrics. Only a person can check these."));
+    core::writeTextFile(claudeProgram.parent_path() / "mode.txt", "ready");
+    CHECK(fs::is_empty(project));
+
+    // Applying them: only real changes, which clear checks when no longer met.
+    core::BenchmarkTable table{false, benchmarks};
+    table.benchmarks.at(1).done = true;
+    const std::vector<core::Verdict> verdicts = {{"b-shop", "Lists products", true}, {"b-shop", "Shows prices", true},
+                                                 {"b-sign", "Works", false}, {"b-gone", "x", true}};
+    CHECK(core::applyVerdicts(table, verdicts) == 2);
+    CHECK(table.benchmarks.at(0).metrics.at(0).met && !table.benchmarks.at(1).metrics.at(0).met);
+    CHECK(!table.benchmarks.at(1).done);
+    table.done = true;
+    const std::vector<core::Verdict> again = {{"b-sign", "Works", true}};
+    CHECK(core::applyVerdicts(table, again) == 0 && !table.benchmarks.at(1).metrics.at(0).met);
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -928,6 +985,7 @@ int wmain(int, wchar_t **argv)
     fs::copy_file(fs::absolute(argv[0]).parent_path() / "fake" / "agy.exe", agy);
     testAntigravitySetup(agy, dir);
     testAntigravityGenerating(agy, dir);
+    testEvaluating(fake, agy, dir);
     removeTree(dir);
     std::cout << (g_failures ? "FAILED\n" : "All agent tests passed\n");
     return g_failures ? 1 : 0;

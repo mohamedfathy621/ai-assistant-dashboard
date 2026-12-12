@@ -76,6 +76,7 @@ Json failure(const std::string &error)
 }
 
 bool g_planSchema = false; // the answer asked for is a plan
+bool g_evalSchema = false; // the answer asked for is verdicts on metrics
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
@@ -105,6 +106,17 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    if (g_evalSchema) {
+        printResult(success(
+            R"({"notes":"Payment needs a person to check.","verdicts":[)"
+                R"({"benchmark":"b-sign","metric":"Works","met":false,"reason":"No sign-in page."},)"
+                R"({"benchmark":"b-shop","metric":" Lists products ","met":true,"reason":"shop.py lists them."},)"
+                R"({"benchmark":"b-shop","metric":"Lists products","met":false,"reason":"A second opinion."},)"
+                R"({"benchmark":"b-gone","metric":"x","met":true,"reason":"Not a benchmark."},)"
+                R"({"benchmark":"b-shop","metric":"Not a metric","met":true,"reason":"Made up."}]})"));
+        return 0;
+    }
 
     // A plan of action, when the answer asked for has one.
     if (g_planSchema) {
@@ -221,5 +233,7 @@ int wmain(int argc, wchar_t **argv)
     calls.close();
     g_planSchema = std::any_of(arguments.begin(), arguments.end(),
                                [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
+    g_evalSchema = std::any_of(arguments.begin(), arguments.end(),
+                               [](const std::wstring &argument) { return argument.find(L"\"verdicts\"") != std::wstring::npos; });
     return answerPrompt(mode, prompt);
 }

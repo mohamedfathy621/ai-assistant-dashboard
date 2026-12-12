@@ -69,6 +69,7 @@ std::string failure(const std::string &fields)
 
 bool g_planSchema = false; // the answer asked for is a plan
 bool g_testSchema = false; // the answer asked for is test files
+bool g_evalSchema = false; // the answer asked for is verdicts on metrics
 
 int answerPrompt(const std::string &mode, const std::string &prompt)
 {
@@ -98,6 +99,22 @@ int answerPrompt(const std::string &mode, const std::string &prompt)
     }
     if (mode == "slow")
         Sleep(60000);
+
+    // Verdicts on a plan's metrics: in another order, once twice, and some for
+    // metrics that do not exist.
+    if (g_evalSchema) {
+        if (mode == "no-verdicts")
+            std::cout << reply(R"({"notes":"Only a person can check these.","verdicts":[]})");
+        else
+            std::cout << reply(
+                R"({"notes":"Payment needs a person to check.","verdicts":[)"
+                R"({"benchmark":"b-sign","metric":"Works","met":false,"reason":"No sign-in page."},)"
+                R"({"benchmark":"b-shop","metric":" Lists products ","met":true,"reason":"shop.py lists them."},)"
+                R"({"benchmark":"b-shop","metric":"Lists products","met":false,"reason":"A second opinion."},)"
+                R"({"benchmark":"b-gone","metric":"x","met":true,"reason":"Not a benchmark."},)"
+                R"({"benchmark":"b-shop","metric":"Not a metric","met":true,"reason":"Made up."}]})");
+        return 0;
+    }
 
     // Test files for a plan, when the answer asked for has them: one good, one
     // outside the project, and one with backslashes that checks a metric twice.
@@ -290,5 +307,7 @@ int wmain(int argc, wchar_t **argv)
                                [](const std::wstring &argument) { return argument.find(L"\"plan\"") != std::wstring::npos; });
     g_testSchema = std::any_of(arguments.begin(), arguments.end(),
                                [](const std::wstring &argument) { return argument.find(L"\"tests\"") != std::wstring::npos; });
+    g_evalSchema = std::any_of(arguments.begin(), arguments.end(),
+                               [](const std::wstring &argument) { return argument.find(L"\"verdicts\"") != std::wstring::npos; });
     return answerPrompt(mode, prompt);
 }
