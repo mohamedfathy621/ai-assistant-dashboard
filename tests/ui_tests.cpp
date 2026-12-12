@@ -1,5 +1,6 @@
 #include "check.h"
 #include "core/Agent.h"
+#include "core/Git.h"
 #include "core/Plans.h"
 #include "core/Process.h"
 #include "core/Session.h"
@@ -1319,6 +1320,61 @@ void testPlansPanel(const fs::path &dir)
     CHECK(dialogs.AllUsed());
 }
 
+void check(wxCheckBox *box, bool value)
+{
+    box->SetValue(value);
+    wxCommandEvent event(wxEVT_CHECKBOX, box->GetId());
+    event.SetEventObject(box);
+    event.SetInt(value);
+    box->ProcessWindowEvent(event);
+}
+
+void testVersionControl(const fs::path &dir)
+{
+    const fs::path folder = dir / L"git \x0645 project";
+    fs::create_directories(folder);
+    const fs::path session = dir / "version-control-session.txt";
+    DialogAnswers dialogs;
+    auto *frame = newFrame(session);
+    frame->Show();
+    frame->OpenFolders({folder});
+    auto *page = frame->GetPage(0);
+    auto *box = find<wxCheckBox>(page, "version-control");
+    CHECK(box && !box->GetValue());
+    const core::Git git(folder);
+
+    // Not a repository: it offers to create one, and stays off if not.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage().Contains("not a git repository"));
+        CHECK(ask->GetExtendedMessage().Contains("git init"));
+        return wxID_NO;
+    });
+    check(box, true);
+    CHECK(!box->GetValue() && !page->GetProject().versionControl() && !git.isRepository({}));
+    dialogs.Expect(wxID_YES);
+    check(box, true);
+    CHECK(box->GetValue() && page->GetProject().versionControl() && git.isRepository({}));
+
+    // Off and on again: the repository is already there, so nothing is asked.
+    check(box, false);
+    CHECK(!page->GetProject().versionControl() && git.isRepository({}));
+    check(box, true);
+    CHECK(page->GetProject().versionControl());
+
+    // Remembered by the project itself.
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    frame = newFrame(session);
+    frame->RestoreSession();
+    CHECK(frame->GetTabs()->GetPageCount() == 1);
+    if (frame->GetTabs()->GetPageCount() == 1)
+        CHECK(find<wxCheckBox>(frame->GetPage(0), "version-control")->GetValue());
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 // Runs the action once the test agent is working, from the work's own loop. A
 // timer, because events posted again and again would keep that loop from ending.
 void whenWorking(std::function<void()> action)
@@ -1519,6 +1575,7 @@ int main(int argc, char **argv)
     testModelsAndLog(dir);
     testPlans(dir);
     testPlansPanel(dir);
+    testVersionControl(dir);
     testStopping(dir);
     testUsage(dir);
     retried([&] { fs::remove_all(dir); });

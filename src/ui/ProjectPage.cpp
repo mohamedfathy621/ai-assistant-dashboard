@@ -1,5 +1,6 @@
 #include "ui/ProjectPage.h"
 
+#include "core/Git.h"
 #include "core/TestRunner.h"
 #include "ui/AgentBar.h"
 
@@ -45,12 +46,18 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
     m_newButton = new wxButton(pane, wxID_ANY, "New Version...");
     m_progress = new wxStaticText(pane, wxID_ANY, "");
     m_doneButton = new wxButton(pane, wxID_ANY, "Mark Version Done");
+    m_versionControl = new wxCheckBox(pane, wxID_ANY, "Commit with git", wxDefaultPosition, wxDefaultSize, 0,
+                                      wxDefaultValidator, "version-control");
+    m_versionControl->SetToolTip("Commit each benchmark the agent implements, and tag the latest commit when a "
+                                 "version is marked done.");
+    m_versionControl->SetValue(m_project.versionControl());
 
     const auto item = wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(6));
     auto *row = new wxBoxSizer(wxHORIZONTAL);
     row->Add(new wxStaticText(pane, wxID_ANY, "Version"), item);
     row->Add(m_versionChoice, item);
     row->Add(m_newButton, item);
+    row->Add(m_versionControl, wxSizerFlags().CenterVertical().Border(wxLEFT | wxRIGHT, FromDIP(6)));
     row->AddStretchSpacer();
     row->Add(m_progress, wxSizerFlags().CenterVertical().Border(wxRIGHT, FromDIP(12)));
     row->Add(m_doneButton, wxSizerFlags().CenterVertical());
@@ -76,6 +83,7 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
         SelectVersion(version);
     });
     m_newButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AskNewVersion(); });
+    m_versionControl->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &event) { SetVersionControl(event.IsChecked()); });
     m_doneButton->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
         m_benchmarks->SetVersionDone(!m_benchmarks->GetTable().done);
     });
@@ -361,6 +369,53 @@ bool ProjectPage::RunTests(const core::Plan &plan)
     summary.SetExtendedMessage(details);
     summary.ShowModal();
     return true;
+}
+
+bool ProjectPage::SetVersionControl(bool on)
+{
+    const wxString title = "Version control";
+    const auto finish = [this](bool value) {
+        m_versionControl->SetValue(value);
+        return value;
+    };
+    if (on) {
+        const core::Git git(m_project.root());
+        if (!git.installed()) {
+            wxMessageDialog missing(this, "Git is not installed.", title, wxOK | wxICON_INFORMATION);
+            missing.SetExtendedMessage("Install it from https://git-scm.com, then turn this on again.");
+            missing.ShowModal();
+            return finish(false);
+        }
+        try {
+            bool repository = false;
+            RunWithProgress(this, title, "Looking for a git repository...",
+                            [&](std::stop_token stop) { repository = git.isRepository(stop); });
+            if (!repository) {
+                wxMessageDialog ask(this, "This project folder is not a git repository. Create one?", title,
+                                    wxYES_NO | wxICON_QUESTION);
+                ask.SetExtendedMessage("This runs \"git init\" in " + wxString(m_project.root().wstring()) +
+                                       ". Nothing is committed until the agent implements a benchmark.");
+                ask.SetYesNoLabels("Create Repository", "Cancel");
+                if (ask.ShowModal() != wxID_YES)
+                    return finish(false);
+                if (!RunWithProgress(this, title, "Creating a git repository...",
+                                     [&](std::stop_token stop) { git.init(stop); }))
+                    return finish(false);
+            }
+        } catch (const std::exception &error) {
+            wxMessageDialog(this, wxString::FromUTF8(error.what()), title, wxOK | wxICON_ERROR).ShowModal();
+            return finish(false);
+        }
+    }
+    try {
+        m_project.setVersionControl(on);
+    } catch (const std::exception &error) {
+        wxMessageDialog(this, wxString("The setting was not saved. ") + wxString::FromUTF8(error.what()), title,
+                        wxOK | wxICON_ERROR)
+            .ShowModal();
+        return finish(m_project.versionControl());
+    }
+    return finish(on);
 }
 
 void ProjectPage::PlansChanged()

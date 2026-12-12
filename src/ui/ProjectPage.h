@@ -14,6 +14,7 @@ struct PlanRequest;
 class BenchmarkPanel;
 class InstructionsEditor;
 class wxButton;
+class wxCheckBox;
 class wxChoice;
 class wxStaticText;
 
@@ -60,6 +61,10 @@ public:
     bool RunTests(const core::Plan &plan);
     // Asks first. Returns true if the plan was deleted.
     bool DeletePlan(const core::Plan &plan);
+    // Turns committing the agent's work with git on or off. Turning it on
+    // needs git, and offers to create a repository if there is none. Returns
+    // whether it is on afterwards.
+    bool SetVersionControl(bool on);
 
 private:
     void PlansChanged();
@@ -85,6 +90,7 @@ private:
     wxChoice *m_versionChoice = nullptr;
     wxButton *m_newButton = nullptr;
     wxButton *m_doneButton = nullptr;
+    wxCheckBox *m_versionControl = nullptr;
     wxStaticText *m_progress = nullptr;
     InstructionsEditor *m_editor = nullptr;
     BenchmarkPanel *m_benchmarks = nullptr;

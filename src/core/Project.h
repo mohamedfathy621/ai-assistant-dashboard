@@ -26,6 +26,7 @@ struct Version {
 //   <folder>/.ai-dashboard/instructions/V-0.0.1.md
 //   <folder>/.ai-dashboard/benchmarks.json
 //   <folder>/.ai-dashboard/plans/V-0.0.1/   (see PlanStore)
+//   <folder>/.ai-dashboard/project.json     the project's own settings
 class Project {
 public:
     explicit Project(std::filesystem::path root);
@@ -47,6 +48,12 @@ public:
     std::string loadInstructions(const Version &version) const;
     void saveInstructions(const Version &version, std::string_view text) const;
 
+    std::filesystem::path settingsFile() const;
+    // Whether the agent's work is committed with git. Off if it was never
+    // turned on or the settings cannot be read.
+    bool versionControl() const;
+    // Keeps any other settings in the file. Throws std::runtime_error on failure.
+    void setVersionControl(bool on) const;
 
 private:
     std::filesystem::path m_root;

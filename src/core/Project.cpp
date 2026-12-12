@@ -2,6 +2,8 @@
 
 #include "core/TextFile.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <charconv>
 #include <stdexcept>
@@ -112,6 +114,43 @@ void Project::saveInstructions(const Version &version, std::string_view text) co
 {
     requireFolder();
     writeTextFile(instructionsFile(version), text);
+}
+
+fs::path Project::settingsFile() const
+{
+    return m_root / ".ai-dashboard" / "project.json";
+}
+
+namespace {
+
+nlohmann::ordered_json readSettings(const fs::path &file)
+{
+    std::error_code ec;
+    if (!fs::exists(file, ec))
+        return nlohmann::ordered_json::object();
+    auto json = nlohmann::ordered_json::parse(readTextFile(file), nullptr, false);
+    return json.is_object() ? json : nlohmann::ordered_json::object();
+}
+
+} // namespace
+
+bool Project::versionControl() const
+{
+    try {
+        const auto json = readSettings(settingsFile());
+        const auto found = json.find("versionControl");
+        return found != json.end() && found->is_boolean() && found->get<bool>();
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+void Project::setVersionControl(bool on) const
+{
+    requireFolder();
+    auto json = readSettings(settingsFile());
+    json["versionControl"] = on;
+    writeTextFile(settingsFile(), json.dump(2) + "\n");
 }
 
 

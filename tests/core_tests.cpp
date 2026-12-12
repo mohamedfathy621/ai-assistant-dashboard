@@ -88,6 +88,7 @@ void testProject(const fs::path &dir)
 
     // Looking at a project must not create anything in it.
     CHECK(project.versions().empty());
+    CHECK(!project.versionControl());
     CHECK(project.loadInstructions({0, 0, 1}).empty());
     CHECK(fs::is_empty(root));
 
@@ -107,6 +108,19 @@ void testProject(const fs::path &dir)
     writeBytes(folder / "0.0.3.md", "x");
     writeBytes(folder / L"\x0645.md", "x");
     CHECK((project.versions() == std::vector<Version>{{0, 0, 2}, {0, 0, 10}}));
+
+    // The project's own settings keep what they do not know about.
+    core::writeTextFile(project.settingsFile(), R"({"other": 1})");
+    CHECK(!project.versionControl());
+    project.setVersionControl(true);
+    CHECK(project.versionControl());
+    CHECK(core::readTextFile(project.settingsFile()).find("\"other\": 1") != std::string::npos);
+    project.setVersionControl(false);
+    CHECK(!project.versionControl());
+    core::writeTextFile(project.settingsFile(), "not json");
+    CHECK(!project.versionControl());
+    project.setVersionControl(true); // starts again
+    CHECK(project.versionControl());
 
     // A failed save keeps the old text and leaves no temporary file behind.
     const fs::path saved = project.instructionsFile({0, 0, 2});
