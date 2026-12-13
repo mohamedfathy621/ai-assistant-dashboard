@@ -1866,7 +1866,7 @@ void testFrontend(const fs::path &dir)
             CHECK(!frame->GetTabs()->GetPageBitmap(i).IsOk());
         }
     }
-    CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("From the template " + wxString(source.wstring()) + "."));
+    CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("From the template ui-template."));
 
     // Using a template again would delete the work: it says so, and nothing changes if refused.
     dialogs.Expect([](wxDialog *dialog) {

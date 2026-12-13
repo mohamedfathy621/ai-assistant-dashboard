@@ -327,10 +327,20 @@ void FullStackBar::Reload()
     else
         m_text += "Summary for the " + GetOtherPartName() + " updated " + Age(update->when);
     m_more.clear();
+    wxString tip;
     if (IsFrontend()) {
         // Where it started from, and what is built from the backend.
-        if (const auto from = core::templateOf(m_project))
-            m_more += " From the template " + Utf8(from->source) + ".";
+        if (const auto from = core::templateOf(m_project)) {
+            // Its name only, such as "react-starter" for ".../react-starter.git"; all of it in the tooltip.
+            wxString name = Utf8(from->source);
+            while (!name.empty() && (name.Last() == '/' || name.Last() == '\\'))
+                name.RemoveLast();
+            name = name.AfterLast('/').AfterLast('\\');
+            if (name.EndsWith(".git"))
+                name.RemoveLast(4);
+            m_more += " From the template " + name + ".";
+            tip = "Template: " + Utf8(from->source);
+        }
         const auto built = core::builtVersions(m_project);
         if (!built.empty()) {
             wxString list;
@@ -340,7 +350,7 @@ void FullStackBar::Reload()
         }
     }
     m_status->SetLabel(m_text + (written && update ? "." : "") + m_more);
-    m_status->SetToolTip(m_status->GetLabel());
+    m_status->SetToolTip(m_status->GetLabel() + (tip.empty() ? wxString() : "\n" + tip));
     if (written && update && m_project.versionControl())
         CountCommits(update->commit);
 }
