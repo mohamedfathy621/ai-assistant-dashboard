@@ -4,6 +4,7 @@
 #include "core/Session.h"
 #include "ui/AgentBar.h"
 #include "ui/InstructionsEditor.h"
+#include "ui/FullStackBar.h"
 #include "ui/LogPanel.h"
 #include "ui/NewFullStack.h"
 #include "ui/PlansPanel.h"
@@ -323,8 +324,25 @@ void MainFrame::NewFullStack()
     }
     if (location.empty())
         location = wxStandardPaths::Get().GetDocumentsDir().ToStdWstring();
-    if (const auto root = NewFullStackProject(this, location))
-        OpenFolders({*root});
+    const auto created = NewFullStackProject(this, location);
+    if (!created)
+        return;
+    OpenFolders({created->root});
+    if (created->frontendTemplate.empty())
+        return;
+    // Started from the template, on the frontend's tab.
+    const core::Project root(created->root);
+    const auto stack = core::fullStackOf(root);
+    if (!stack)
+        return;
+    const fs::path frontend = core::partPath(root, *stack, core::Part::Frontend);
+    for (std::size_t i = 0; i < m_tabs->GetPageCount(); ++i) {
+        if (GetPage(i)->GetProject().isSameFolder(frontend) && GetPage(i)->GetFullStackBar()) {
+            m_tabs->SetSelection(i);
+            GetPage(i)->GetFullStackBar()->UseTemplate(wxString::FromUTF8(created->frontendTemplate));
+            break;
+        }
+    }
 }
 
 void MainFrame::OpenFolders(const std::vector<fs::path> &folders)
@@ -387,6 +405,8 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
         });
         m_tabs->AddPage(page, page->GetTitle(), true);
         m_tabs->SetPageToolTip(m_tabs->GetPageCount() - 1, path);
+        if (core::projectType(page->GetProject()) == core::ProjectType::Frontend)
+            m_tabs->SetPageBitmap(m_tabs->GetPageCount() - 1, FrontendDot(this));
     }
     UpdateView();
     return missing;

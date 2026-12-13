@@ -10,6 +10,8 @@ class FolderTree : public wxTreeCtrl
 {
 public:
     FolderTree(wxWindow *parent, const std::filesystem::path &root, const wxString &name);
+    // Reads the folder again, with its subfolders collapsed.
+    void Reload();
 
 private:
     void OnExpanding(wxTreeEvent &event);

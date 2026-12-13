@@ -11,6 +11,9 @@
 #include <string>
 #include <vector>
 
+namespace core {
+class Project;
+}
 class AgentBar;
 class wxWindow;
 
@@ -25,6 +28,12 @@ bool AskToStart(wxWindow *parent, const core::Agent &agent, const wxString &titl
 // Asks the agent's questions one at a time. Returns nothing if the user cancels.
 std::optional<std::vector<core::Answer>> AskAnswers(wxWindow *parent, const wxString &agent,
                                                     const std::vector<std::string> &questions);
+
+// With version control, makes sure the project has no changes that are not
+// committed, so that the commits the app makes hold only the agent's work:
+// the user can commit them and check again, or go on without commits. Returns
+// whether to commit, or nothing if the user cancels.
+std::optional<bool> CheckCommits(wxWindow *parent, const core::Project &project, const wxString &title);
 
 // Runs the agent's work behind a progress window that can cancel it. Failures
 // are logged, and the user can try again. Returns false if the work was

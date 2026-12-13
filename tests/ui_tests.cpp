@@ -14,6 +14,7 @@
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
 #include "ui/Evaluate.h"
+#include "ui/FrontendActions.h"
 #include "ui/FullStackBar.h"
 #include "ui/NewFullStack.h"
 #include "ui/MainFrame.h"
@@ -37,6 +38,7 @@
 #include <wx/stattext.h>
 #include <wx/statusbr.h>
 #include <wx/textctrl.h>
+#include <wx/textdlg.h>
 #include <wx/tglbtn.h>
 #include <wx/timer.h>
 #include <wx/treectrl.h>
@@ -1778,6 +1780,171 @@ std::size_t pageOf(MainFrame *frame, const fs::path &folder)
     return wxNOT_FOUND;
 }
 
+// The labels of a window's static texts, to find a message in a custom dialog.
+bool hasText(wxWindow *window, const wxString &part)
+{
+    for (wxWindow *child : window->GetChildren()) {
+        if (auto *text = dynamic_cast<wxStaticText *>(child); text && text->GetLabel().Contains(part))
+            return true;
+        if (hasText(child, part))
+            return true;
+    }
+    return false;
+}
+
+void testFrontend(const fs::path &dir)
+{
+    const fs::path program = core::Git::find();
+    if (program.empty())
+        return;
+    // Commits made by the app need a name, whatever this computer has set up.
+    SetEnvironmentVariableW(L"GIT_AUTHOR_NAME", L"Test");
+    SetEnvironmentVariableW(L"GIT_AUTHOR_EMAIL", L"test@example.com");
+    SetEnvironmentVariableW(L"GIT_COMMITTER_NAME", L"Test");
+    SetEnvironmentVariableW(L"GIT_COMMITTER_EMAIL", L"test@example.com");
+    const fs::path source = dir / "ui-template";
+    fs::create_directories(source / "src");
+    const core::Git templateGit(source);
+    templateGit.init({});
+    core::writeTextFile(source / "package.json", "{}");
+    core::writeTextFile(source / "src" / "Card.jsx", "card");
+    templateGit.commitAll("Template", {});
+
+    const fs::path stacks = dir / "frontend-stacks";
+    fs::create_directories(stacks);
+    DialogAnswers dialogs;
+    auto *frame = newFrame(dir / "frontend-session.txt");
+    frame->Show();
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"templateNotes":"### Components\n\n- `src/Card.jsx`: a card"})"};
+
+    // Created with a template: cloned, described by the agent, then committed.
+    dialogs.Expect([&](wxDialog *dialog) {
+        find<wxTextCtrl>(dialog, "full-stack-location")->SetValue(stacks.wstring());
+        find<wxTextCtrl>(dialog, "full-stack-title")->SetValue("Shop");
+        find<wxTextCtrl>(dialog, "full-stack-template")->SetValue(source.wstring());
+        return wxID_OK;
+    });
+    dialogs.Expect([&](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Start the frontend from the template " + wxString(source.wstring()) + "?");
+        CHECK(ask->GetExtendedMessage().Contains("Test Agent reads its files") &&
+              !ask->GetExtendedMessage().Contains("deletes"));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *done = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(done && done->GetMessage() == "The frontend now starts from the template.");
+        CHECK(done->GetExtendedMessage().StartsWith("First commit: "));
+        return wxID_OK;
+    });
+    click(find<wxButton>(frame, "new-full-stack-button"));
+    const fs::path front = stacks / "Shop" / "shop-frontend";
+    CHECK(frame->GetTabs()->GetPageCount() == 3);
+    CHECK(frame->GetCurrentPage()->GetProject().isSameFolder(front));
+    CHECK(fs::exists(front / "src" / "Card.jsx"));
+    CHECK(g_agent.requests.size() == 1 && g_agent.requests.at(0).allowReading && !g_agent.requests.at(0).allowWorking);
+    const std::string agents = core::readTextFile(core::agentsFile(front));
+    CHECK(contains(agents, "## Template\n\n### Components") && contains(agents, "Build on its components first"));
+    const core::Git git(front);
+    CHECK(git.commitsSince("", {}) == 1 && git.changes({}).empty());
+    CHECK(contains(core::runProcess(program, {L"-C", front.wstring(), L"log", L"--format=%s"}, {}, {}).output,
+                   "Initiate frontend repo from "));
+
+    // The frontend stands out: its tag and the dot on its tab; the backend has neither.
+    auto *frontPage = frame->GetCurrentPage();
+    auto *tag = find<wxPanel>(frontPage, "frontend-tag");
+    CHECK(tag && tag->GetBackgroundColour() == FrontendColour());
+    CHECK(find<wxStaticText>(frontPage, "frontend-tag-text")->GetLabel() == "FRONTEND");
+    const std::size_t frontIndex = frame->GetTabs()->GetPageIndex(frontPage);
+    CHECK(frame->GetTabs()->GetPageBitmap(frontIndex).IsOk());
+    for (std::size_t i = 0; i < frame->GetTabs()->GetPageCount(); ++i) {
+        if (i != frontIndex) {
+            CHECK(!find<wxPanel>(frame->GetPage(i), "frontend-tag"));
+            CHECK(!find<wxButton>(frame->GetPage(i), "build-from-backend"));
+            CHECK(!frame->GetTabs()->GetPageBitmap(i).IsOk());
+        }
+    }
+    CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("From the template " + wxString(source.wstring()) + "."));
+
+    // Using a template again would delete the work: it says so, and nothing changes if refused.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxTextEntryDialog *>(dialog);
+        CHECK(ask);
+        if (ask)
+            ask->SetValue("https://example.com/other.git");
+        return wxID_OK;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetExtendedMessage().Contains("This deletes the frontend's own files and its 1 commit:"));
+        CHECK(ask->GetExtendedMessage().Contains(wxString::FromUTF8("\xE2\x80\xA2 package.json")));
+        return wxID_NO;
+    });
+    click(find<wxButton>(frontPage, "use-template"));
+    CHECK(fs::exists(front / "src" / "Card.jsx") && git.commitsSince("", {}) == 1);
+
+    // Built from the backend's done versions, in one go.
+    const fs::path back = stacks / "Shop" / "shop-backend";
+    {
+        const core::Project backend(back);
+        core::BenchmarkFile file(backend); // keeps a reference to the project
+        file.save({1, 0, 0}, {true, {{"Books API", {{"Lists books", true}}, true, true, true}}});
+        file.save({1, 1, 0}, {false, {{"Orders API", {{"Takes orders"}}}}});
+    }
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"uiBenchmarks":[{"title":"Book list","metrics":["Shows the books"]}]})",
+                       R"({"questions":[],"title":"Books UI","plan":"# Books"})",
+                       R"({"summary":"Built it.","problem":"","metrics":[{"metric":"Shows the books","met":true,"how":"x"}]})"};
+    g_agent.onAsk = [&](const core::AgentRequest &request) {
+        if (request.allowWorking)
+            core::writeTextFile(front / "src" / "Books.jsx", "books");
+    };
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kBuildFromBackendName);
+        auto *list = find<wxCheckListBox>(dialog, "backend-versions");
+        CHECK(list->GetCount() == 2 && list->IsChecked(0) && !list->IsChecked(1));
+        CHECK(list->GetString(0) == wxString::FromUTF8("V-1.0.0 \xC2\xB7 1 benchmark"));
+        CHECK(list->GetString(1).EndsWith("not done in the backend"));
+        CHECK(find<wxButton>(dialog, "start-build")->GetLabel() == "Build 1 Version");
+        CHECK(hasText(dialog, "does not stop"));
+        return wxID_OK;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *summary = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(summary && summary->GetMessage() == "The frontend is built for 1 backend version.");
+        CHECK(summary->GetExtendedMessage().Contains("V-1.0.0: Built: 1 benchmark implemented"));
+        CHECK(summary->GetExtendedMessage().Contains("Book list: Implemented, committed as "));
+        return wxID_OK;
+    });
+    click(find<wxButton>(frontPage, "build-from-backend"));
+    CHECK(g_agent.requests.size() == 3 && g_agent.requests.at(2).allowWorking);
+    CHECK(contains(g_agent.requests.at(0).prompt, "Lists books") && contains(g_agent.requests.at(0).prompt, "Card.jsx"));
+    CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("Built from the backend: V-1.0.0."));
+    {
+        core::BenchmarkFile file(frontPage->GetProject());
+        CHECK(file.table({1, 0, 0}).benchmarks.size() == 1 && file.table({1, 0, 0}).benchmarks.at(0).metricsMet());
+    }
+    CHECK(git.commitsSince("", {}) == 3 && git.changes({}).empty()); // the benchmark, then the build
+    CHECK(contains(core::runProcess(program, {L"-C", front.wstring(), L"log", L"-1", L"--format=%s"}, {}, {}).output,
+                   "Build the frontend for the backend's V-1.0.0"));
+    // Nothing left to build.
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *list = find<wxCheckListBox>(dialog, "backend-versions");
+        CHECK(!list->IsChecked(0) && list->GetString(0).EndsWith("already built"));
+        CHECK(find<wxStaticText>(dialog, "nothing-to-build") && !find<wxButton>(dialog, "start-build")->IsEnabled());
+        return wxID_CANCEL;
+    });
+    CHECK(!frontPage->GetFullStackBar()->BuildFromBackend());
+
+    g_agent.onAsk = nullptr;
+    g_agent.state = core::AgentState::NotInstalled;
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
 void testPlanBenchmarkChoices(const fs::path &dir)
 {
     // Plan A has x1, x2 and x3; plan B shares x3; y belongs to neither.
@@ -2274,6 +2441,7 @@ int main(int argc, char **argv)
     testEvaluatePlan(dir);
     testFullStack(dir);
     testPlanBenchmarkChoices(dir);
+    testFrontend(dir);
     testStopping(dir);
     testUsage(dir);
     removeTree(dir);

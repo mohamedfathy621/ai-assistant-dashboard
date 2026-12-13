@@ -43,6 +43,16 @@ FolderTree::FolderTree(wxWindow *parent, const fs::path &root, const wxString &n
     Expand(item);
 }
 
+void FolderTree::Reload()
+{
+    const auto root = GetRootItem();
+    wxWindowUpdateLocker lock(this);
+    DeleteChildren(root);
+    SetItemHasChildren(root);
+    Populate(root);
+    Expand(root);
+}
+
 void FolderTree::OnExpanding(wxTreeEvent &event)
 {
     if (GetChildrenCount(event.GetItem(), false) == 0)

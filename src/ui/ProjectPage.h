@@ -115,6 +115,7 @@ private:
     wxCheckBox *m_versionControl = nullptr;
     wxStaticText *m_progress = nullptr;
     InstructionsEditor *m_editor = nullptr;
+    class FolderTree *m_tree = nullptr;
     FullStackBar *m_fullStack = nullptr;
     BenchmarkPanel *m_benchmarks = nullptr;
 };

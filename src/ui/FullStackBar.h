@@ -3,6 +3,8 @@
 #include "core/FullStack.h"
 #include "core/Project.h"
 
+#include <wx/bmpbndl.h>
+#include <wx/colour.h>
 #include <wx/panel.h>
 
 #include <filesystem>
@@ -21,9 +23,14 @@ inline constexpr const char *kSummaryEditorName = "summary-editor";
 // What the summary editor's Draft button ends it with.
 inline constexpr int kDraftSummaryId = wxID_HIGHEST + 1;
 
+// What marks a frontend: its tag in the bar, and a dot on its tab.
+const wxColour &FrontendColour();
+wxBitmapBundle FrontendDot(const wxWindow *window);
+
 // A bar at the top of a full stack project's tabs. On a part: how old its
 // summary for the other part is, a way to update it, and a way to open the
-// other part. On the root: ways to open the parts.
+// other part; a frontend also has its tag, its template and Build from
+// Backend. On the root: ways to open the parts.
 class FullStackBar : public wxPanel
 {
 public:
@@ -43,6 +50,13 @@ public:
     // agent first if draft is true, and saves it after the user's review.
     // Returns true if it was saved.
     bool EditSummary(bool draft);
+    // On a frontend: starts it from a template, asking for one if source is
+    // empty, or builds it from the backend. Both return true if files changed.
+    bool UseTemplate(const wxString &source = {});
+    bool BuildFromBackend();
+    bool IsFrontend() const;
+    // Called after the project's files were changed from the bar.
+    void SetOnChanged(std::function<void()> onChanged) { m_onChanged = std::move(onChanged); }
     // "frontend" or "backend", or empty on the root.
     wxString GetPartName() const;
     wxString GetOtherPartName() const;
@@ -55,6 +69,7 @@ private:
     core::Project m_project;
     AgentBar &m_agentBar;
     OpenFolder m_openFolder;
+    std::function<void()> m_onChanged;
     std::optional<core::FullStack> m_stack; // on the root
     std::optional<core::PartOf> m_part;     // on a part
     wxStaticText *m_status = nullptr;
@@ -67,6 +82,7 @@ private:
     std::vector<OpenButton> m_opens;
     wxString m_text;     // the status without the commits since
     wxString m_commits;  // ", 3 commits since", once counted
+    wxString m_more;     // after them: a frontend's template and builds
     bool m_counting = false;
     int m_generation = 0; // of the latest count; earlier ones are ignored
     std::jthread m_counter; // counts the commits; stopped and joined before the bar goes

@@ -44,6 +44,7 @@ add_library(dashboard_ui STATIC
     src/ui/BenchmarkPanel.cpp
     src/ui/Evaluate.cpp
     src/ui/FolderTree.cpp
+    src/ui/FrontendActions.cpp
     src/ui/FullStackBar.cpp
     src/ui/GenerateBenchmarks.cpp
     src/ui/GeneratePlan.cpp

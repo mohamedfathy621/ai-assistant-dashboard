@@ -1,15 +1,20 @@
 #include "ui/FullStackBar.h"
 
+#include "core/Frontend.h"
 #include "core/Git.h"
 #include "core/SummaryWriter.h"
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
 #include "ui/AgentSteps.h"
+#include "ui/FrontendActions.h"
 #include "ui/WorkDialog.h"
 
+#include <wx/dcmemory.h>
 #include <wx/wx.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -120,6 +125,43 @@ private:
 
 } // namespace
 
+const wxColour &FrontendColour()
+{
+    // Amber: bright on the dark theme, and dark text on it reads on both.
+    static const wxColour colour(0xF5, 0xA6, 0x23);
+    return colour;
+}
+
+wxBitmapBundle FrontendDot(const wxWindow *window)
+{
+    const int size = window->FromDIP(10);
+    wxBitmap bitmap(size, size, 32);
+    bitmap.UseAlpha();
+    {
+        wxMemoryDC dc(bitmap);
+        dc.SetBackground(*wxTRANSPARENT_BRUSH);
+        dc.Clear();
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(FrontendColour()));
+        dc.DrawEllipse(0, 0, size, size);
+    }
+    // Clear() does not make the corners transparent: draw them clear by hand.
+    wxImage image = bitmap.ConvertToImage();
+    if (!image.HasAlpha())
+        image.InitAlpha();
+    const double radius = size / 2.0;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const double dx = x + 0.5 - radius, dy = y + 0.5 - radius;
+            const double inside = radius - std::sqrt(dx * dx + dy * dy);
+            const double alpha = std::clamp(inside + 0.5, 0.0, 1.0);
+            image.SetRGB(x, y, FrontendColour().Red(), FrontendColour().Green(), FrontendColour().Blue());
+            image.SetAlpha(x, y, static_cast<unsigned char>(alpha * 255));
+        }
+    }
+    return wxBitmapBundle::FromBitmap(wxBitmap(image));
+}
+
 FullStackBar *FullStackBar::Create(wxWindow *parent, const core::Project &project, AgentBar &agentBar,
                                    OpenFolder openFolder)
 {
@@ -141,6 +183,21 @@ FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, Agent
     m_status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END,
                                 "full-stack-status");
     auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+    if (IsFrontend()) {
+        // A tag that stands out, so that a frontend is noticed at once.
+        auto *tag = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, "frontend-tag");
+        tag->SetBackgroundColour(FrontendColour());
+        auto *text = new wxStaticText(tag, wxID_ANY, "FRONTEND", wxDefaultPosition, wxDefaultSize, 0,
+                                      "frontend-tag-text");
+        text->SetForegroundColour(*wxBLACK);
+        text->SetBackgroundColour(FrontendColour());
+        text->SetFont(text->GetFont().Bold());
+        auto *tagSizer = new wxBoxSizer(wxHORIZONTAL);
+        tagSizer->Add(text, wxSizerFlags().Border(wxLEFT | wxRIGHT, FromDIP(8)).Border(wxTOP | wxBOTTOM, FromDIP(3)));
+        tag->SetSizer(tagSizer);
+        tag->SetToolTip("This project is the frontend of a full stack project.");
+        sizer->Add(tag, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(8)));
+    }
     sizer->Add(m_status, wxSizerFlags(1).CenterVertical().Border(wxLEFT | wxRIGHT, FromDIP(10)));
     const auto button = [&](const wxString &label, const char *name, std::function<void()> action) {
         auto *made = new wxButton(this, wxID_ANY, label, wxDefaultPosition, wxDefaultSize, 0, wxDefaultValidator,
@@ -149,6 +206,13 @@ FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, Agent
         sizer->Add(made, wxSizerFlags().CenterVertical().Border(wxTOP | wxBOTTOM | wxRIGHT, FromDIP(4)));
         return made;
     };
+    if (IsFrontend()) {
+        button("Use Template...", "use-template", [this] { UseTemplate(); })
+            ->SetToolTip("Start the frontend from a template repository: the app clones it, the agent describes it "
+                         "in AGENTS.md, and the app makes the first commit.");
+        button("Build from Backend...", "build-from-backend", [this] { BuildFromBackend(); })
+            ->SetToolTip("Let the agent build the frontend for the backend's done versions, in one go.");
+    }
     if (m_part) {
         auto *update = button("Update Summary...", "update-summary", [this] { EditSummary(false); });
         update->SetToolTip("Write what the " + GetOtherPartName() + " needs to know about the " + GetPartName() +
@@ -177,6 +241,34 @@ FullStackBar::~FullStackBar()
         m_counter.request_stop();
         m_counter.join();
     }
+}
+
+bool FullStackBar::IsFrontend() const
+{
+    return m_part && m_part->part == core::Part::Frontend;
+}
+
+bool FullStackBar::UseTemplate(const wxString &source)
+{
+    if (!IsFrontend())
+        return false;
+    const bool changed = ::UseTemplate(wxGetTopLevelParent(this), m_agentBar, m_project, source);
+    Reload();
+    if (changed && m_onChanged)
+        m_onChanged();
+    return changed;
+}
+
+bool FullStackBar::BuildFromBackend()
+{
+    if (!IsFrontend())
+        return false;
+    const fs::path backend = m_project.root().parent_path() / PathOf(m_part->other);
+    const bool changed = ::BuildFromBackend(wxGetTopLevelParent(this), m_agentBar, m_project, backend);
+    Reload();
+    if (changed && m_onChanged)
+        m_onChanged();
+    return changed;
 }
 
 wxString FullStackBar::GetPartName() const
@@ -234,7 +326,20 @@ void FullStackBar::Reload()
         m_text += "The summary for the " + GetOtherPartName() + " was written outside the app.";
     else
         m_text += "Summary for the " + GetOtherPartName() + " updated " + Age(update->when);
-    m_status->SetLabel(m_text + (written && update ? "." : ""));
+    m_more.clear();
+    if (IsFrontend()) {
+        // Where it started from, and what is built from the backend.
+        if (const auto from = core::templateOf(m_project))
+            m_more += " From the template " + Utf8(from->source) + ".";
+        const auto built = core::builtVersions(m_project);
+        if (!built.empty()) {
+            wxString list;
+            for (const core::Version &version : built)
+                list += (list.empty() ? "" : ", ") + Utf8(version.toString());
+            m_more += " Built from the backend: " + list + ".";
+        }
+    }
+    m_status->SetLabel(m_text + (written && update ? "." : "") + m_more);
     m_status->SetToolTip(m_status->GetLabel());
     if (written && update && m_project.versionControl())
         CountCommits(update->commit);
@@ -261,7 +366,7 @@ void FullStackBar::CountCommits(const std::string &since)
             m_counting = false;
             if (count >= 0)
                 m_commits = ", " + Plural(count, "commit") + " since";
-            m_status->SetLabel(m_text + m_commits + ".");
+            m_status->SetLabel(m_text + m_commits + "." + m_more);
             m_status->SetToolTip(m_status->GetLabel());
         });
     });

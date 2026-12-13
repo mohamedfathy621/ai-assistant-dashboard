@@ -5,6 +5,7 @@
 #include "core/Implementer.h"
 #include "core/TestRunner.h"
 #include "ui/AgentBar.h"
+#include "ui/AgentSteps.h"
 
 #include "ui/BenchmarkPanel.h"
 #include "ui/Evaluate.h"
@@ -31,16 +32,23 @@ ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agen
 {
     auto *splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
     splitter->SetMinimumPaneSize(FromDIP(120));
-    auto *tree = new FolderTree(splitter, m_project.root(), m_project.name());
-    splitter->SplitVertically(tree, CreateVersionPane(splitter), FromDIP(240));
+    m_tree = new FolderTree(splitter, m_project.root(), m_project.name());
+    splitter->SplitVertically(m_tree, CreateVersionPane(splitter), FromDIP(240));
 
     auto *sizer = new wxBoxSizer(wxVERTICAL);
     m_fullStack = FullStackBar::Create(this, m_project, agentBar, [this](const std::filesystem::path &folder) {
         if (m_onOpenFolder)
             m_onOpenFolder(folder);
     });
-    if (m_fullStack)
+    if (m_fullStack) {
         sizer->Add(m_fullStack, wxSizerFlags().Expand());
+        // A template or a build changes the files, versions, benchmarks and plans.
+        m_fullStack->SetOnChanged([this] {
+            m_tree->Reload();
+            RefreshFromDisk();
+            UpdateVersionList(); // a build adds versions
+        });
+    }
     sizer->Add(splitter, wxSizerFlags(1).Expand());
     SetSizer(sizer);
 
@@ -599,52 +607,10 @@ bool ProjectPage::ImplementPlan(const core::Plan &plan)
     }
 
     // Commits should hold only the agent's work.
-    bool commit = m_project.versionControl();
-    const core::Git git(m_project.root());
-    while (commit) {
-        std::vector<std::string> changes;
-        wxString problem;
-        try {
-            if (!git.installed())
-                throw core::GitError("Git is not installed, so nothing can be committed.");
-            bool repository = false;
-            if (!RunWithProgress(this, title, "Looking for changes not yet committed...", [&](std::stop_token stop) {
-                    repository = git.isRepository(stop);
-                    if (repository)
-                        changes = git.changes(stop);
-                }))
-                return false;
-            if (!repository)
-                throw core::GitError("The project folder is no longer a git repository, so nothing can be committed.");
-        } catch (const std::exception &error) {
-            problem = Utf8(error.what());
-        }
-        if (problem.empty() && changes.empty())
-            break;
-        wxMessageDialog ask(this,
-                            problem.empty() ? wxString("The project has changes that are not committed yet.")
-                                            : problem,
-                            title, wxYES_NO | wxCANCEL | wxICON_WARNING);
-        wxString details;
-        if (problem.empty()) {
-            for (std::size_t i = 0; i < changes.size() && i < 12; ++i)
-                details += Utf8(changes[i]) + "\n";
-            if (changes.size() > 12)
-                details += wxString::Format("and %zu more\n", changes.size() - 12);
-            details += "\nCommit or undo them first, so that each commit the app makes holds only the agent's "
-                       "work. Or go on without commits: the agent's work is then left for you to commit.";
-            ask.SetYesNoCancelLabels("Check Again", "Continue Without Commits", "Cancel");
-        } else {
-            details = "The agent's work is then left for you to commit.";
-            ask.SetYesNoCancelLabels("Check Again", "Continue Without Commits", "Cancel");
-        }
-        ask.SetExtendedMessage(details);
-        const int choice = ask.ShowModal();
-        if (choice == wxID_CANCEL)
-            return false;
-        if (choice == wxID_NO)
-            commit = false;
-    }
+    const auto checked = CheckCommits(this, m_project, title);
+    if (!checked)
+        return false;
+    const bool commit = *checked;
 
     if (!m_agentBar.EnsureReady())
         return false;

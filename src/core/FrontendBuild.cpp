@@ -2,6 +2,7 @@
 
 #include "core/Frontend.h"
 #include "core/FullStack.h"
+#include "core/Git.h"
 #include "core/PlanGenerator.h"
 #include "core/Plans.h"
 #include "core/Process.h"
@@ -204,6 +205,14 @@ VersionBuild FrontendBuilder::build(const BackendVersion &backend, std::stop_tok
         } else if (benchmarksToImplement(plan, file.table(backend.version)).empty()) {
             result.outcome = VersionBuild::Outcome::Built;
             markBuilt(m_frontend, backend.version);
+            // Recorded in a commit too, so that the next work starts with nothing to commit.
+            if (m_options.commit) {
+                try {
+                    Git(m_frontend.root()).commitAll("Build the frontend for the backend's " + name, stop);
+                } catch (const GitError &error) {
+                    result.problem = std::string("The build was not recorded in a commit. ") + error.what();
+                }
+            }
         } else {
             result.outcome = VersionBuild::Outcome::NotFinished;
             for (const ImplementStep &step : result.steps) {
