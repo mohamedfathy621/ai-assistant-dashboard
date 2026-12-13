@@ -212,6 +212,65 @@ void acceptChanges(Plan &plan, const BenchmarkTable &table)
     }
 }
 
+std::vector<Benchmark> missingOf(const Plan &plan, const BenchmarkTable &table)
+{
+    std::vector<Benchmark> missing;
+    for (const PlanLink &link : checkPlan(plan, table).links) {
+        if (link.state != LinkState::Missing)
+            continue;
+        Benchmark benchmark{link.planned.title, {}};
+        benchmark.id = link.planned.id;
+        for (const std::string &metric : link.planned.metrics)
+            benchmark.metrics.push_back({metric});
+        missing.push_back(std::move(benchmark));
+    }
+    return missing;
+}
+
+Replacement replacementOf(const Plan &plan, const BenchmarkTable &table, const std::vector<Plan> &plans)
+{
+    std::set<std::string> elsewhere;
+    for (const Plan &other : plans) {
+        if (other.version == plan.version && other.id == plan.id)
+            continue;
+        for (const PlannedBenchmark &planned : other.benchmarks)
+            elsewhere.insert(planned.id);
+    }
+    Replacement replacement;
+    for (const Benchmark &benchmark : benchmarksOf(plan, table))
+        (elsewhere.contains(benchmark.id) ? replacement.kept : replacement.removed).push_back(benchmark);
+    return replacement;
+}
+
+std::size_t replaceBenchmarks(BenchmarkTable &table, const std::vector<Benchmark> &removed,
+                              const std::vector<Benchmark> &added)
+{
+    std::set<std::string> ids;
+    for (const Benchmark &benchmark : removed)
+        ids.insert(benchmark.id);
+    std::size_t at = table.benchmarks.size();
+    std::vector<Benchmark> rows;
+    for (const Benchmark &benchmark : table.benchmarks) {
+        if (!benchmark.id.empty() && ids.contains(benchmark.id)) {
+            at = std::min(at, rows.size());
+            continue;
+        }
+        rows.push_back(benchmark);
+    }
+    at = std::min(at, rows.size());
+    rows.insert(rows.begin() + static_cast<std::ptrdiff_t>(at), added.begin(), added.end());
+    table.benchmarks = std::move(rows);
+    return at;
+}
+
+void linkOnly(Plan &plan, const std::vector<Benchmark> &benchmarks)
+{
+    plan.allBenchmarks = false;
+    plan.benchmarks.clear();
+    for (const Benchmark &benchmark : benchmarks)
+        plan.benchmarks.push_back(snapshot(benchmark));
+}
+
 PlanStore::PlanStore(const Project &project) : m_project(project)
 {
 }

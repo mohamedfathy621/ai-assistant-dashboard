@@ -86,6 +86,25 @@ std::vector<Benchmark> benchmarksOf(const Plan &plan, const BenchmarkTable &tabl
 // taken as they are, missing ones dropped, and added ones included.
 void acceptChanges(Plan &plan, const BenchmarkTable &table);
 
+// The plan's benchmarks that are no longer in the table, as the plan saved
+// them: with their ids, so that the plan links to them again, and not met.
+std::vector<Benchmark> missingOf(const Plan &plan, const BenchmarkTable &table);
+
+// What a new list of benchmarks for a plan replaces: the benchmarks it is for,
+// except those another plan of the version links to, which stay as they are.
+struct Replacement {
+    std::vector<Benchmark> removed;
+    std::vector<Benchmark> kept; // linked to another plan too: only no longer this plan's
+};
+// plans: the version's plans; the plan itself among them is ignored.
+Replacement replacementOf(const Plan &plan, const BenchmarkTable &table, const std::vector<Plan> &plans);
+// Removes the benchmarks with the ids of those removed, and puts those added
+// where the first of them was, or at the end. Returns where the added ones start.
+std::size_t replaceBenchmarks(BenchmarkTable &table, const std::vector<Benchmark> &removed,
+                              const std::vector<Benchmark> &added);
+// Links the plan to these benchmarks only, which must have their ids.
+void linkOnly(Plan &plan, const std::vector<Benchmark> &benchmarks);
+
 // The plans of a project:
 //   <folder>/.ai-dashboard/plans/V-0.0.1/<id>.md     the plan, which agents can read
 //   <folder>/.ai-dashboard/plans/V-0.0.1/<id>.json   what it was written for

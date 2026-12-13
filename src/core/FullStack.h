@@ -50,6 +50,13 @@ std::optional<std::string> titleProblem(const std::string &title);
 std::filesystem::path createFullStack(const std::filesystem::path &parent, const std::string &title,
                                       std::string &gitProblem);
 
+// What a project is, from its own .ai-dashboard/project.json only, so that it
+// is known even if the other parts were moved or deleted.
+enum class ProjectType { Plain, FullStackRoot, Frontend, Backend };
+ProjectType projectType(const Project &project);
+// "Full stack", "Frontend" or "Backend"; empty for a plain project.
+std::string typeName(ProjectType type);
+
 // nullopt if the project is not the root of a full stack project.
 std::optional<FullStack> fullStackOf(const Project &project);
 // nullopt if the project is not a part of a full stack project.

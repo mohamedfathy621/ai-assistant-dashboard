@@ -942,6 +942,11 @@ void testFullStack(const fs::path &dir)
     CHECK(frontPart && frontPart->part == core::Part::Frontend && frontPart->other == "my-shop-backend" &&
           frontPart->title == "My Shop");
     CHECK(core::partOf(core::Project(back))->part == core::Part::Backend);
+    CHECK(core::projectType(rootProject) == core::ProjectType::FullStackRoot);
+    CHECK(core::projectType(core::Project(front)) == core::ProjectType::Frontend);
+    CHECK(core::projectType(core::Project(back)) == core::ProjectType::Backend);
+    CHECK(core::projectType(core::Project(parent)) == core::ProjectType::Plain);
+    CHECK(core::typeName(core::ProjectType::Frontend) == "Frontend" && core::typeName(core::ProjectType::Plain).empty());
     const std::string agents = core::readTextFile(core::agentsFile(front));
     CHECK(agents.starts_with("# My Shop: Frontend\n"));
     CHECK(contains(agents, "The backend is a separate project in `../my-shop-backend`"));

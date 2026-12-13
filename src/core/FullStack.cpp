@@ -198,6 +198,29 @@ fs::path createFullStack(const fs::path &parent, const std::string &title, std::
     return root;
 }
 
+ProjectType projectType(const Project &project)
+{
+    if (fullStackOf(project))
+        return ProjectType::FullStackRoot;
+    if (const auto part = partOf(project))
+        return part->part == Part::Frontend ? ProjectType::Frontend : ProjectType::Backend;
+    return ProjectType::Plain;
+}
+
+std::string typeName(ProjectType type)
+{
+    switch (type) {
+    case ProjectType::FullStackRoot:
+        return "Full stack";
+    case ProjectType::Frontend:
+        return "Frontend";
+    case ProjectType::Backend:
+        return "Backend";
+    default:
+        return {};
+    }
+}
+
 std::optional<FullStack> fullStackOf(const Project &project)
 {
     const Json json = readJson(project.settingsFile());

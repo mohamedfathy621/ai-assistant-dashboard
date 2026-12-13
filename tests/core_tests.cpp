@@ -321,6 +321,57 @@ void testBenchmarkFile(const fs::path &dir)
     CHECK(core::BenchmarkFile(project).table({0, 0, 1}).benchmarks == rows);
 }
 
+void testReplacingPlanBenchmarks()
+{
+    // Plan A has x1, x2, x3; plan B shares x3.
+    core::BenchmarkTable table{false, {{"x1", {{"one", true}}, true}, {"y", {{"other"}}}, {"x2", {{"two"}, {"2b"}}},
+                                       {"x3", {{"three"}}}}};
+    for (std::size_t i = 0; i < table.benchmarks.size(); ++i)
+        table.benchmarks[i].id = "b-" + std::to_string(i);
+    core::Plan a{{1, 0, 0}, "a", "A", false, {}, {}, 0, "", ""};
+    core::linkOnly(a, {table.benchmarks.at(0), table.benchmarks.at(2), table.benchmarks.at(3)});
+    core::Plan b{{1, 0, 0}, "b", "B", false, {core::snapshot(table.benchmarks.at(3))}, {}, 0, "", ""};
+
+    // Nothing missing.
+    CHECK(core::missingOf(a, table).empty());
+    // x2 deleted: put back as the plan saved it, with its id, not met.
+    auto deleted = table;
+    deleted.benchmarks.erase(deleted.benchmarks.begin() + 2);
+    const auto missing = core::missingOf(a, deleted);
+    CHECK(missing.size() == 1 && missing.at(0).id == "b-2" && missing.at(0).title == "x2");
+    CHECK(missing.at(0).metrics.size() == 2 && missing.at(0).metrics.at(1).text == "2b" && !missing.at(0).metrics.at(0).met);
+    deleted.benchmarks.insert(deleted.benchmarks.end(), missing.begin(), missing.end());
+    CHECK(core::checkPlan(a, deleted).upToDate());
+
+    // Replacing: x1 and x2 go, x3 stays for B; y is not A's.
+    const auto replacement = core::replacementOf(a, table, {a, b});
+    CHECK(replacement.removed.size() == 2 && replacement.removed.at(0).title == "x1" &&
+          replacement.removed.at(1).title == "x2");
+    CHECK(replacement.kept.size() == 1 && replacement.kept.at(0).title == "x3");
+    auto replaced = table;
+    const std::vector<core::Benchmark> added = {{"n1", {{"new"}}}, {"n2", {}}};
+    CHECK(core::replaceBenchmarks(replaced, replacement.removed, added) == 0); // where x1 was
+    CHECK(replaced.benchmarks.size() == 4 && replaced.benchmarks.at(0).title == "n1" &&
+          replaced.benchmarks.at(1).title == "n2" && replaced.benchmarks.at(2).title == "y" &&
+          replaced.benchmarks.at(3).title == "x3" && replaced.benchmarks.at(3).id == "b-3");
+    replaced.benchmarks.at(0).id = "b-n1";
+    replaced.benchmarks.at(1).id = "b-n2";
+    core::linkOnly(a, {replaced.benchmarks.at(0), replaced.benchmarks.at(1)});
+    CHECK(core::checkPlan(a, replaced).upToDate() && core::benchmarksOf(a, replaced).size() == 2);
+    CHECK(core::checkPlan(b, replaced).upToDate()); // B's link is untouched
+    // Nothing to remove: added at the end.
+    auto empty = table;
+    CHECK(core::replaceBenchmarks(empty, {}, added) == 4 && empty.benchmarks.size() == 6);
+
+    // A plan for every benchmark replaces every one not linked elsewhere.
+    core::Plan all{{1, 0, 0}, "all", "All", true, {}, {}, 0, "", ""};
+    core::acceptChanges(all, table);
+    const auto everything = core::replacementOf(all, table, {all, b});
+    CHECK(everything.removed.size() == 3 && everything.kept.size() == 1);
+    core::linkOnly(all, {table.benchmarks.at(1)});
+    CHECK(!all.allBenchmarks && all.benchmarks.size() == 1);
+}
+
 void testPlans(const fs::path &dir)
 {
     const fs::path root = dir / "plans";
@@ -504,6 +555,7 @@ int main()
     testChecks();
     testBenchmarkFile(dir);
     testPlans(dir);
+    testReplacingPlanBenchmarks();
     testSettings(dir);
     testAgentLog();
     retried([&] { fs::remove_all(dir); });
