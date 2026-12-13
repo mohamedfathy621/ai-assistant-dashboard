@@ -19,6 +19,8 @@ The roadmap is in [archticure.md](archticure.md).
   that is done.
 - Start a full stack project: a folder with a frontend and a backend, each with its own
   `AGENTS.md` and git repository, that open together in tabs.
+- Start its frontend from a template repository, and let the agent build the frontend for
+  each version of the backend that is done.
 
 Everything is saved inside the project, where agents can read it too:
 
@@ -227,6 +229,34 @@ implements a plan in a part, the app offers to draft its summary again.
 Whatever an agent does in a part or in the root, it receives both parts' `AGENTS.md`,
 marked as this part or the other one, instead of reading the other part's files. The
 agent log lists the files it received.
+
+### The frontend
+
+A frontend's tab has an amber dot, and its bar an amber **FRONTEND** tag, so it is easy to
+tell apart. These options are only for frontends of full stack projects made by the app.
+
+**Use Template...** starts the frontend from a template repository: a URL that git can
+clone, or a local folder. The template can also be given in **New Full Stack Project...**,
+and is then used as soon as the folders are made. The app:
+
+1. asks first, and lists the frontend's own files and commits that will be deleted;
+2. clones the template and copies its files in, without its history, its `.ai-dashboard`
+   or its `AGENTS.md`, and starts a new git repository; if the clone fails, nothing is
+   changed;
+3. lets the agent read the template and describe it, with its components, under
+   **Template** in the frontend's `AGENTS.md`, which also tells agents to build on the
+   template's components first;
+4. commits everything as "Initiate frontend repo from <template>".
+
+**Build from Backend...** builds the frontend for the backend's versions, one at a time,
+without stopping to ask. It lists the backend's versions; only those marked done in the
+backend can be built, and those already built are left out. For each version, the
+frontend gets the same version number, and the agent writes its benchmarks from the
+backend's benchmarks and summary, writes a plan and implements it, as with
+**Implement...**. With version control on, each benchmark is committed, and then the
+version as "Build the frontend for the backend's V-x". The build stops at the first
+version that is not finished, and a summary says what became of each. The bar shows the
+template and which versions were built.
 
 ## Version control
 
