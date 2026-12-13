@@ -121,6 +121,22 @@ V-1.1.0
 
 4- when opening a project folder it should automatically open a tab for each the front and the back end
 
+V-1.1.1
+1- front-end projects and back-end projects started by create new full stack project option should have a file or a tag that makes the app auto detects what type they are whether front end or back end-projects
+
+2- when asked to generate bench marks for a plan the user should have the option to use the benchmarks linked to plan or make the agent generate new ones
+
+3- when generating new benchmarks from a specific plan and accepting those bench marks and adding them the bench marks related to a plan should be replaced entierly by the new ones genrated by agent by only for this specifc plan
+
+details:
+- the type marker is the part's .ai-dashboard/project.json ("fullStackPart"); the type is shown on the tab and in the full stack bar, and is detected even if the other part or the root is missing
+- generate benchmarks for plan A with x1, x2, x3:
+  - none missing from the table: the agent's new list replaces x1, x2, x3 once accepted
+  - some missing (such as x2): the user chooses to add the missing ones back as the plan saved them (no agent), or to generate a new list that replaces them all
+- replacing removes only plan A's benchmarks; a benchmark also linked to another plan stays in the table unchanged, with that plan's link, and plan A is linked to the new ones instead
+- before replacing, the app lists what will be removed and warns about benchmarks that are met or done; cancelling changes nothing
+- a plan written for every benchmark of the version is replaced the same way: every benchmark of the version not linked to another plan, and it is linked to the new ones only
+
 V-1.2.0
 9- should contain specific front end options
 
