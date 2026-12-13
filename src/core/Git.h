@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <stdexcept>
 #include <stop_token>
@@ -29,6 +30,9 @@ public:
 
     bool isRepository(std::stop_token stop) const;
     void init(std::stop_token stop) const;
+    // Clones the latest commit of a repository, a URL or a folder, into a new
+    // folder, without its submodules. Never asks for a password.
+    void clone(const std::string &source, const std::filesystem::path &into, std::stop_token stop) const;
     // Changes not yet committed, one line each as "git status" shows them.
     std::vector<std::string> changes(std::stop_token stop) const;
     // The latest commit's id, or empty before the first commit.
@@ -58,7 +62,7 @@ private:
     };
     // Throws GitError if git does not exit with 0, unless asked not to.
     Output run(const std::vector<std::wstring> &arguments, std::stop_token stop, bool mustSucceed = true,
-               const std::string &input = {}) const;
+               const std::string &input = {}, std::chrono::milliseconds timeout = std::chrono::minutes(2)) const;
 
     std::filesystem::path m_folder;
     std::filesystem::path m_program;

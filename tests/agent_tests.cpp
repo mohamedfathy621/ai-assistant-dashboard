@@ -7,6 +7,8 @@
 #include "core/Plans.h"
 #include "core/Process.h"
 #include "core/Evaluator.h"
+#include "core/Frontend.h"
+#include "core/FrontendBuild.h"
 #include "core/FullStack.h"
 #include "core/SummaryWriter.h"
 #include "core/Git.h"
@@ -1111,6 +1113,205 @@ void testWritingSummaries(const fs::path &claudeProgram, const fs::path &agyProg
     CHECK(core::summaryOf(core::readTextFile(core::agentsFile(back.root()))) == "GET /old"); // not saved by it
 }
 
+void configureGit(const fs::path &folder)
+{
+    const fs::path program = core::Git::find();
+    for (const auto &[key, value] : {std::pair{L"user.name", L"Test"}, std::pair{L"user.email", L"test@example.com"},
+                                     std::pair{L"commit.gpgsign", L"false"}})
+        core::runProcess(program, {L"-C", folder.wstring(), L"config", key, value}, {}, {});
+}
+
+void testFrontendTemplate(const fs::path &dir)
+{
+    if (core::Git::find().empty())
+        return;
+    // A template repository with two commits and its own AGENTS.md.
+    const fs::path source = dir / L"template \x0645";
+    fs::create_directories(source / "src" / "components");
+    const core::Git templateGit(source);
+    templateGit.init({});
+    configureGit(source);
+    core::writeTextFile(source / "package.json", "{\"name\":\"tpl\"}");
+    templateGit.commitAll("First", {});
+    core::writeTextFile(source / "src" / "components" / "Button.jsx", "export default function Button() {}");
+    core::writeTextFile(source / "AGENTS.md", "# Template\n\nUse pnpm.\n");
+    const std::string templateCommit = templateGit.commitAll("Second", {});
+
+    const fs::path parent = dir / "template-stack";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const core::Project front(root / "shop-frontend");
+    core::writeTextFile(front.root() / "old.txt", "mine");
+    CHECK((core::ownFiles(front) == std::vector<std::string>{"old.txt"}));
+    CHECK(!core::templateOf(front));
+
+    // A template that cannot be cloned changes nothing.
+    CHECK(contains(errorOf([&] { core::applyTemplate(front, (dir / "no-such-template").string(), {}); }),
+                   "could not be cloned"));
+    CHECK(fs::exists(front.root() / "old.txt") && fs::exists(front.root() / ".git"));
+    CHECK(contains(errorOf([&] { core::applyTemplate(front, " ", {}); }), "Give the template"));
+
+    // 1. Cloned without its history; the frontend's own files go, its AGENTS.md and settings stay.
+    const std::string ourAgents = core::readTextFile(core::agentsFile(front.root()));
+    const auto cloned = core::applyTemplate(front, source.string(), {});
+    CHECK(cloned.commit == templateCommit && contains(cloned.agents, "Use pnpm."));
+    CHECK(!fs::exists(front.root() / "old.txt"));
+    CHECK(fs::exists(front.root() / "src" / "components" / "Button.jsx") && fs::exists(front.root() / "package.json"));
+    CHECK(core::readTextFile(core::agentsFile(front.root())) == ourAgents);
+    CHECK(core::partOf(front) && front.versionControl());
+    const core::Git git(front.root());
+    CHECK(git.isRepository({}) && git.head({}).empty()); // a new history, not yet committed
+    CHECK((core::ownFiles(front) == std::vector<std::string>{"package.json", "src"}));
+
+    // 2. The agent describes it, merging the template's AGENTS.md.
+    ScriptedAgent agent;
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"templateNotes":"# Stack\n\nReact.\n\n## Components\n\n- `src/components/Button.jsx`"})");
+    });
+    const std::string notes = core::TemplateWriter(agent, front, "m").write(cloned.agents, {});
+    CHECK(notes == "### Stack\n\nReact.\n\n### Components\n\n- `src/components/Button.jsx`");
+    const core::AgentRequest &request = agent.requests.at(0);
+    CHECK(request.allowReading && !request.allowWorking && request.folder == front.root() && request.model == "m");
+    CHECK(contains(request.prompt, "<template-agents-file>\n# Template\n\nUse pnpm.\n</template-agents-file>"));
+    CHECK(contains(request.prompt, "reusable components"));
+    agent.work.push_back([](const core::AgentRequest &) { return std::string(R"({"templateNotes":" "})"); });
+    CHECK(contains(errorOf([&] { core::TemplateWriter(agent, front).write("", {}); }), "did not describe"));
+
+    core::saveTemplateNotes(front, notes);
+    std::string agents = core::readTextFile(core::agentsFile(front.root()));
+    CHECK(core::templateNotesOf(agents) == notes);
+    CHECK(agents.find("## Template") < agents.find("## Summary") && agents.find("## Rules for agents") < agents.find("## Template"));
+    CHECK(contains(agents, "Build on its components first"));
+    const auto rule = agents.find("Build on its components first");
+    CHECK(rule > agents.find("## Rules for agents") && rule < agents.find("## Template"));
+    core::saveTemplateNotes(front, "Second notes.");
+    agents = core::readTextFile(core::agentsFile(front.root()));
+    CHECK(core::templateNotesOf(agents) == "Second notes." && !contains(agents, "React."));
+    CHECK(agents.find("Build on its components first") == agents.rfind("Build on its components first"));
+    CHECK(core::summaryOf(agents).empty() && contains(agents, "## Summary"));
+    CHECK(contains(core::sharedContext(front.root()), "Build on its components first")); // every agent gets it
+
+    // 3. The first commit, after AGENTS.md is written.
+    configureGit(front.root());
+    const std::string first = core::commitTemplate(front, source.string(), cloned.commit, {});
+    CHECK(!first.empty() && git.head({}) == first && git.commitsSince("", {}) == 1 && git.changes({}).empty());
+    const auto info = core::templateOf(front);
+    CHECK(info && info->source == source.string() && info->commit == templateCommit);
+    const fs::path program = core::Git::find();
+    CHECK(contains(core::runProcess(program, {L"-C", front.root().wstring(), L"log", L"--format=%s"}, {}, {}).output,
+                   "Initiate frontend repo from " + source.string()));
+
+    // Built versions are remembered, in order, once each.
+    CHECK(core::builtVersions(front).empty());
+    core::markBuilt(front, {1, 1, 0});
+    core::markBuilt(front, {1, 0, 0});
+    core::markBuilt(front, {1, 1, 0});
+    CHECK((core::builtVersions(front) == std::vector<core::Version>{{1, 0, 0}, {1, 1, 0}}));
+    CHECK(core::templateOf(front)); // other settings kept
+}
+
+void testFrontendBuild(const fs::path &dir)
+{
+    const fs::path parent = dir / "build-stack";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const core::Project front(root / "shop-frontend"), back(root / "shop-backend");
+    front.setVersionControl(false);
+    {
+        core::BenchmarkFile file(back);
+        file.save({1, 1, 0}, {true, {{"Orders API", {{"POST /orders works", true}}, true, true, true}}});
+        file.save({1, 0, 0}, {true, {{"Books API", {{"GET /books lists them", true}}, true, true, true}}});
+        file.save({1, 2, 0}, {false, {{"Payments", {{"Takes cards"}}}}});
+        back.saveInstructions({1, 0, 0}, "Serve the books.");
+    }
+    const auto versions = core::backendVersions(back);
+    CHECK(versions.size() == 3 && versions.at(0).version == (core::Version{1, 0, 0}) && versions.at(0).done);
+    CHECK(versions.at(0).instructions == "Serve the books." && versions.at(2).version == (core::Version{1, 2, 0}));
+    CHECK(!versions.at(2).done && versions.at(0).benchmarks.at(0).title == "Books API");
+
+    ScriptedAgent agent;
+    core::AgentLog log;
+    agent.setLog(&log);
+    // V-1.0.0: benchmarks, a plan after a question, both implemented.
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"uiBenchmarks":[{"title":"Book list","metrics":["Shows every book"," "]},)"
+                           R"({"title":" ","metrics":[]},{"title":"Book page","metrics":["Shows a book"]}]})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"questions":["Which router?"],"title":"","plan":""})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"questions":[],"title":"Books UI","plan":"# Books"})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) { return implemented(R"([{"metric":"Shows every book","met":true,"how":"x"}])"); });
+    agent.work.push_back([](const core::AgentRequest &) { return implemented(R"([{"metric":"Shows a book","met":true,"how":"x"}])"); });
+    // V-1.1.0: not finished, so the build stops before V-1.2.0 would be tried.
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"uiBenchmarks":[{"title":"Order form","metrics":["Places an order"]}]})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"questions":[],"title":"","plan":"# Orders"})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return implemented(R"([{"metric":"Places an order","met":false,"how":"no API"}])", "The API refused it.");
+    });
+
+    const auto builds = core::FrontendBuilder(agent, front, back, {"m", false}).run(
+        {{1, 0, 0}, {1, 1, 0}, {1, 2, 0}}, {});
+    CHECK(agent.work.empty());
+    CHECK(builds.size() == 2);
+    CHECK(builds.at(0).version == (core::Version{1, 0, 0}) && builds.at(0).outcome == core::VersionBuild::Outcome::Built);
+    CHECK(builds.at(0).benchmarks == 2 && builds.at(0).planTitle == "Books UI" && builds.at(0).steps.size() == 2);
+    CHECK(core::describe(builds.at(0)) == "Built: 2 benchmarks implemented");
+    CHECK(builds.at(1).outcome == core::VersionBuild::Outcome::NotFinished);
+    CHECK(builds.at(1).planTitle == "Frontend for the backend's V-1.1.0");
+    CHECK(core::describe(builds.at(1)) == "Not finished: 0 of 1 benchmark implemented");
+    // Into the frontend versions of the same numbers.
+    core::BenchmarkFile file(front);
+    const auto table = file.table({1, 0, 0});
+    CHECK(table.benchmarks.size() == 2 && table.benchmarks.at(0).title == "Book list" &&
+          table.benchmarks.at(0).metrics.size() == 1 && table.benchmarks.at(0).metricsMet() && !table.done);
+    CHECK(file.table({1, 1, 0}).benchmarks.at(0).title == "Order form" && file.table({1, 2, 0}).benchmarks.empty());
+    CHECK(contains(front.loadInstructions({1, 0, 0}), "backend's V-1.0.0") &&
+          contains(front.loadInstructions({1, 0, 0}), "Serve the books."));
+    const auto plans = core::PlanStore(front).plans();
+    CHECK(plans.size() == 2 && plans.at(1).title == "Books UI" && contains(plans.at(1).text, "# Books"));
+    CHECK(plans.at(1).allBenchmarks && plans.at(1).version == (core::Version{1, 0, 0}));
+    CHECK((core::builtVersions(front) == std::vector<core::Version>{{1, 0, 0}}));
+    // What the agent was given: the backend's benchmarks and summary, never its folder.
+    const std::string &first = agent.requests.at(0).prompt;
+    CHECK(contains(first, "GET /books lists them") && contains(first, "<backend-instructions>\nServe the books."));
+    CHECK(contains(first, "<full-stack-project>") && agent.requests.at(0).folder == front.root());
+    CHECK(agent.requests.at(0).allowReading && !agent.requests.at(0).allowWorking);
+    CHECK(contains(agent.requests.at(2).prompt, "Which router?")); // answered: left to the agent
+    CHECK(agent.requests.at(3).allowWorking);
+    for (const core::AgentRequest &request : agent.requests)
+        CHECK(request.folder == front.root());
+
+    // Again: V-1.0.0 is skipped as built, and only done backend versions are built.
+    agent.requests.clear();
+    // V-1.1.0 keeps its benchmark; the agent adds none, then it is finished.
+    agent.work.push_back([](const core::AgentRequest &) { return std::string(R"({"uiBenchmarks":[]})"); });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"questions":[],"title":"Orders UI","plan":"# Orders again"})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return implemented(R"([{"metric":"Places an order","met":true,"how":"x"}])");
+    });
+    const auto again = core::FrontendBuilder(agent, front, back, {}).run({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}}, {});
+    CHECK(agent.work.empty() && again.size() == 3);
+    CHECK(again.at(0).outcome == core::VersionBuild::Outcome::Skipped && again.at(0).problem == "already built");
+    CHECK(again.at(1).outcome == core::VersionBuild::Outcome::Built && again.at(1).benchmarks == 0);
+    CHECK(contains(agent.requests.at(0).prompt, "Order form")); // what the frontend has so far
+    CHECK(again.at(2).outcome == core::VersionBuild::Outcome::Skipped && again.at(2).problem == "not done in the backend");
+    CHECK((core::builtVersions(front) == std::vector<core::Version>{{1, 0, 0}, {1, 1, 0}}));
+    CHECK(std::any_of(log.entries().begin(), log.entries().end(), [](const core::LogEntry &entry) {
+        return entry.text == "The frontend for the backend's V-1.0.0: Built: 2 benchmarks implemented.";
+    }));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -1183,6 +1384,8 @@ int wmain(int, wchar_t **argv)
     testGit(dir);
     testImplementing(dir);
     testFullStack(dir);
+    testFrontendTemplate(dir);
+    testFrontendBuild(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

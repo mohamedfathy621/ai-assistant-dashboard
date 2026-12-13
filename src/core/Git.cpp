@@ -68,14 +68,14 @@ std::string Git::problemText(const std::string &error)
 }
 
 Git::Output Git::run(const std::vector<std::wstring> &arguments, std::stop_token stop, bool mustSucceed,
-                     const std::string &input) const
+                     const std::string &input, std::chrono::milliseconds timeout) const
 {
     if (m_program.empty())
         throw GitError("Git is not installed. Install it from https://git-scm.com and try again.");
     ProcessOptions options;
     options.folder = m_folder;
     options.input = input;
-    options.timeout = std::chrono::minutes(2);
+    options.timeout = timeout;
     // Plain output: paths as they are, and no pager or prompts for passwords.
     std::vector<std::wstring> all = {L"-c", L"core.quotepath=false", L"--no-pager"};
     all.insert(all.end(), arguments.begin(), arguments.end());
@@ -101,6 +101,19 @@ bool Git::isRepository(std::stop_token stop) const
 void Git::init(std::stop_token stop) const
 {
     run({L"init", L"--quiet"}, stop);
+}
+
+void Git::clone(const std::string &source, const std::filesystem::path &into, std::stop_token stop) const
+{
+    // A local folder is cloned as a URL, so that --depth applies to it too.
+    std::wstring from = wide(source);
+    std::error_code ec;
+    const std::filesystem::path local(std::u8string(source.begin(), source.end()));
+    if (!source.empty() && std::filesystem::is_directory(local, ec))
+        from = L"file:///" + std::filesystem::absolute(local).generic_wstring();
+    run({L"-c", L"credential.interactive=never", L"clone", L"--depth", L"1", L"--quiet", L"--", from,
+         into.wstring()},
+        stop, true, {}, std::chrono::minutes(10));
 }
 
 std::vector<std::string> Git::changes(std::stop_token stop) const
