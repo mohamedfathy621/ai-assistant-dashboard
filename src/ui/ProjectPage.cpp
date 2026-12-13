@@ -1,5 +1,6 @@
 #include "ui/ProjectPage.h"
 
+#include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Implementer.h"
 #include "core/TestRunner.h"
@@ -25,8 +26,8 @@
 
 ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agentBar,
                          std::function<void(ProjectPage *)> onTitleChanged)
-    : wxPanel(parent), m_project(std::move(project)), m_file(m_project), m_agentBar(agentBar),
-      m_onTitleChanged(std::move(onTitleChanged))
+    : wxPanel(parent), m_project(std::move(project)), m_type(core::typeName(core::projectType(m_project))),
+      m_file(m_project), m_agentBar(agentBar), m_onTitleChanged(std::move(onTitleChanged))
 {
     auto *splitter = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE);
     splitter->SetMinimumPaneSize(FromDIP(120));
@@ -104,7 +105,10 @@ wxWindow *ProjectPage::CreateVersionPane(wxWindow *parent)
 
 wxString ProjectPage::GetTitle() const
 {
-    return (m_editor->IsModified() ? "* " : "") + wxString(m_project.name());
+    wxString title = (m_editor->IsModified() ? "* " : "") + wxString(m_project.name());
+    if (!m_type.empty())
+        title += wxString::FromUTF8(" \xC2\xB7 ") + m_type;
+    return title;
 }
 
 void ProjectPage::SelectVersion(const core::Version &version)
@@ -266,19 +270,81 @@ bool ProjectPage::GenerateFromPlan(const core::Plan &plan)
             .ShowModal();
         return false;
     }
-    GenerateRequest request{m_project.root(), m_version.toString(), PlanRequestFor(m_version).instructions,
-                            m_benchmarks->GetTable().benchmarks, plan.text, plan.title};
+    const wxString title = "Generate benchmarks";
+    RefreshFromDisk();
+    const core::BenchmarkTable table = m_benchmarks->GetTable();
+
+    // Benchmarks the plan lost: put back as they were, or replaced by a new list.
+    const auto missing = core::missingOf(plan, table);
+    if (!missing.empty()) {
+        wxString list;
+        for (const core::Benchmark &benchmark : missing)
+            list += wxString::FromUTF8("\n\xE2\x80\xA2 " + benchmark.title);
+        wxMessageDialog ask(this,
+                            wxString::Format("%zu of the plan's benchmarks %s missing from the table. Add %s back, "
+                                             "or generate a new list?",
+                                             missing.size(), missing.size() == 1 ? "is" : "are",
+                                             missing.size() == 1 ? "it" : "them"),
+                            title, wxYES_NO | wxCANCEL | wxICON_QUESTION);
+        ask.SetExtendedMessage("Add Missing puts back, as the plan saved them, and not met:" + list +
+                               "\n\nGenerate New List lets the agent write new benchmarks for the plan, which "
+                               "replace all of the plan's benchmarks.");
+        ask.SetYesNoCancelLabels("Add Missing", "Generate New List", "Cancel");
+        const int choice = ask.ShowModal();
+        if (choice == wxID_CANCEL)
+            return false;
+        if (choice == wxID_YES) {
+            const wxString error = m_benchmarks->AddAll(missing);
+            if (!error.empty()) {
+                wxMessageDialog(this, "The benchmarks were not added. " + error, title, wxOK | wxICON_ERROR)
+                    .ShowModal();
+                return false;
+            }
+            m_agentBar.Report(core::LogKind::Info, "Put back " + std::to_string(missing.size()) +
+                                                       " missing benchmark" + (missing.size() == 1 ? "" : "s") +
+                                                       " of the plan \"" + plan.title + "\".");
+            UpdateVersionList();
+            PlansChanged();
+            return true;
+        }
+    }
+
+    // The agent's list replaces the plan's benchmarks, except those other plans use too.
+    std::vector<core::Plan> plans;
+    try {
+        plans = core::PlanStore(m_project).plans(plan.version);
+    } catch (const std::exception &) {
+        // without them, nothing counts as shared
+    }
+    const core::Replacement replacement = core::replacementOf(plan, table, plans);
+    GenerateRequest request{m_project.root(), m_version.toString(), PlanRequestFor(m_version).instructions, {},
+                            plan.text, plan.title};
+    for (const core::Benchmark &benchmark : table.benchmarks) {
+        if (std::none_of(replacement.removed.begin(), replacement.removed.end(),
+                         [&](const core::Benchmark &removed) { return removed.id == benchmark.id; }))
+            request.existing.push_back(benchmark);
+    }
+    request.replacing = replacement.removed;
+    request.keeping = replacement.kept;
     bool added = false;
     GenerateBenchmarks(this, m_agentBar, request, m_allowReading, [&](const std::vector<core::Benchmark> &list) {
-        const wxString error = m_benchmarks->AddAll(list);
+        std::size_t first = 0;
+        const wxString error = m_benchmarks->Replace(replacement.removed, list, first);
         if (!error.empty())
             return error;
         added = true;
-        // The new benchmarks, now with ids, are the last ones.
+        UpdateVersionList();
+        // The new benchmarks, now with ids, start at first.
         const auto &rows = m_benchmarks->GetTable().benchmarks;
+        const std::size_t end = std::min(rows.size(), first + list.size());
         core::Plan linked = plan;
-        for (std::size_t i = rows.size() - std::min(list.size(), rows.size()); i < rows.size(); ++i)
-            linked.benchmarks.push_back(core::snapshot(rows[i]));
+        core::linkOnly(linked, std::vector<core::Benchmark>(rows.begin() + static_cast<std::ptrdiff_t>(first),
+                                                            rows.begin() + static_cast<std::ptrdiff_t>(end)));
+        if (!replacement.removed.empty() || !replacement.kept.empty())
+            m_agentBar.Report(core::LogKind::Info, "Replaced " + std::to_string(replacement.removed.size()) +
+                                                       " benchmark" + (replacement.removed.size() == 1 ? "" : "s") +
+                                                       " of the plan \"" + plan.title + "\" with " +
+                                                       std::to_string(end - first) + " new ones.");
         try {
             core::PlanStore(m_project).save(linked);
         } catch (const std::runtime_error &failure) {

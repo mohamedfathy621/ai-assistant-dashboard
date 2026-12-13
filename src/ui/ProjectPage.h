@@ -99,6 +99,7 @@ private:
     void UpdateVersionControls();
 
     core::Project m_project;
+    wxString m_type; // such as "Frontend", or empty for a plain project
     core::BenchmarkFile m_file;
     AgentBar &m_agentBar;
     bool m_allowReading = false;

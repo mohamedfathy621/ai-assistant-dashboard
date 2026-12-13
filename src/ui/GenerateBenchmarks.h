@@ -20,7 +20,14 @@ struct GenerateRequest {
     // A plan of action to suggest benchmarks for, instead of the instructions.
     std::string plan{};
     std::string planTitle{};
+    // The plan's benchmarks that those added replace, which are left out of
+    // existing, and those that stay because another plan links to them too.
+    std::vector<core::Benchmark> replacing{};
+    std::vector<core::Benchmark> keeping{};
 };
+
+// The review window's note on what the new benchmarks replace, for tests.
+inline constexpr const char *kReplacingNoteName = "replacing-note";
 
 // Lets the agent suggest benchmarks: shows its questions one at a time, then the
 // suggestions, which the user can select from or ask to have changed. Nothing is

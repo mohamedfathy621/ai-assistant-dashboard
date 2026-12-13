@@ -42,9 +42,10 @@ constexpr int ID_REVISE = wxID_REDO;
 class ReviewDialog : public wxDialog
 {
 public:
-    ReviewDialog(wxWindow *parent, const Review &review)
+    ReviewDialog(wxWindow *parent, const Review &review, const GenerateRequest &request)
         : wxDialog(parent, wxID_ANY, "Review benchmarks", wxDefaultPosition, wxDefaultSize,
-                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER)
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+          m_replacing(!request.replacing.empty())
     {
         auto *intro = new wxStaticText(this, wxID_ANY, "Untick the benchmarks you do not want. Nothing is saved yet.");
 
@@ -90,6 +91,12 @@ public:
         const auto wide = wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14));
         auto *sizer = new wxBoxSizer(wxVERTICAL);
         sizer->Add(intro, wide);
+        if (const wxString note = ReplacingNote(request); !note.empty()) {
+            auto *text = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, 0, kReplacingNoteName);
+            text->SetLabelText(note);
+            text->Wrap(FromDIP(kWidth + 50));
+            sizer->Add(text, wide);
+        }
         sizer->Add(list, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(14)));
         sizer->Add(new wxStaticText(this, wxID_ANY, "Want something changed? Describe it here, then press Ask for Changes:"),
                    wide);
@@ -111,13 +118,50 @@ public:
     }
 
 private:
+    // What the plan loses, and what it keeps, when the new benchmarks are added.
+    static wxString ReplacingNote(const GenerateRequest &request)
+    {
+        wxString note;
+        bool checked = false;
+        const wxString bullet = wxString::FromUTF8("\n\xE2\x80\xA2 ");
+        if (!request.replacing.empty()) {
+            note = "Adding these replaces the plan's benchmarks, which are deleted:";
+            for (const core::Benchmark &benchmark : request.replacing) {
+                wxString state;
+                if (benchmark.done)
+                    state = " (done)";
+                else if (benchmark.metricsMet())
+                    state = " (met)";
+                else if (std::any_of(benchmark.metrics.begin(), benchmark.metrics.end(),
+                                     [](const core::Metric &metric) { return metric.met; }))
+                    state = " (partly met)";
+                checked = checked || !state.empty();
+                note += bullet + wxString::FromUTF8(benchmark.title) + state;
+            }
+            if (checked)
+                note += "\nTheir Met and Done checks are lost.";
+        }
+        if (!request.keeping.empty()) {
+            note += wxString(note.empty() ? "" : "\n") +
+                    "These stay, because another plan uses them too, but are no longer this plan's:";
+            for (const core::Benchmark &benchmark : request.keeping)
+                note += bullet + wxString::FromUTF8(benchmark.title);
+        }
+        return note;
+    }
+
     void UpdateAddButton()
     {
         const auto count = std::count_if(m_checks.begin(), m_checks.end(), [](auto *check) { return check->GetValue(); });
-        m_add->SetLabel(wxString::Format(count == 1 ? "Add %d Benchmark" : "Add %d Benchmarks", static_cast<int>(count)));
+        if (m_replacing)
+            m_add->SetLabel(wxString::Format(count == 1 ? "Replace with %d Benchmark" : "Replace with %d Benchmarks",
+                                             static_cast<int>(count)));
+        else
+            m_add->SetLabel(wxString::Format(count == 1 ? "Add %d Benchmark" : "Add %d Benchmarks", static_cast<int>(count)));
         m_add->Enable(count > 0);
     }
 
+    bool m_replacing;
     std::vector<wxCheckBox *> m_checks;
     wxTextCtrl *m_feedback;
     wxButton *m_revise;
@@ -146,7 +190,7 @@ public:
 
         Review review(first->benchmarks);
         while (true) {
-            ReviewDialog dialog(m_parent, review);
+            ReviewDialog dialog(m_parent, review, m_request);
             const int choice = dialog.ShowModal();
             dialog.Read(review);
             if (choice == wxID_OK) {
@@ -220,7 +264,10 @@ void GenerateBenchmarks(wxWindow *parent, AgentBar &agentBar, const GenerateRequ
             : agent + " will suggest benchmarks for the work in the plan \"" +
                   wxString::FromUTF8(request.planTitle) + "\" (" + request.version +
                   "). It receives the plan, this version's instructions and existing benchmarks, and your answers "
-                  "and feedback. You review everything before it is added, and what you add is linked to the plan.";
+                  "and feedback. You review everything before it is added, and what you add is linked to the plan" +
+                  (request.replacing.empty() && request.keeping.empty()
+                       ? wxString(".")
+                       : wxString(", in place of the benchmarks it has now."));
     if (!AskToStart(parent, agentBar.GetAgent(), "Generate benchmarks", text, "Generate", allowReading))
         return;
     Session(parent, agentBar, request, allowReading).Run(accept);

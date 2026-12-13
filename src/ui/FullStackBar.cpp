@@ -154,14 +154,17 @@ FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, Agent
         update->SetToolTip("Write what the " + GetOtherPartName() + " needs to know about the " + GetPartName() +
                            ", or let the agent draft it.");
         const fs::path other = m_project.root().parent_path() / PathOf(m_part->other);
-        button("Open " + core::partName(m_part->part == core::Part::Frontend ? core::Part::Backend
-                                                                              : core::Part::Frontend),
-               "open-other-part", [this, other] { m_openFolder(other); });
+        const auto otherPart = m_part->part == core::Part::Frontend ? core::Part::Backend : core::Part::Frontend;
+        m_opens.push_back({button("Open " + core::partName(otherPart), "open-other-part",
+                                  [this, other] { m_openFolder(other); }),
+                           other, GetOtherPartName()});
     } else {
         for (const core::Part each : {core::Part::Frontend, core::Part::Backend}) {
             const fs::path folder = core::partPath(m_project, *m_stack, each);
-            button("Open " + core::partName(each), each == core::Part::Frontend ? "open-frontend" : "open-backend",
-                   [this, folder] { m_openFolder(folder); });
+            m_opens.push_back({button("Open " + core::partName(each),
+                                      each == core::Part::Frontend ? "open-frontend" : "open-backend",
+                                      [this, folder] { m_openFolder(folder); }),
+                               folder, LowerCase(core::partName(each))});
         }
     }
     SetSizer(sizer);
@@ -202,14 +205,27 @@ void FullStackBar::Reload()
     ++m_generation;
     m_counting = false;
     m_commits.clear();
+    // A part is known from its own project.json, even when the others are gone.
+    wxString missing;
+    for (const OpenButton &open : m_opens) {
+        std::error_code ec;
+        const bool there = fs::is_directory(open.folder, ec);
+        open.button->Enable(there);
+        if (!there) {
+            const fs::path shown = open.folder.lexically_relative(m_project.root());
+            missing += "The " + open.part + " is not found at " + wxString(shown.wstring()) + ". ";
+        }
+    }
     if (m_stack) {
         m_text = wxString::FromUTF8("Full stack project \xE2\x80\x9C") + Utf8(m_stack->title) +
-                 wxString::FromUTF8("\xE2\x80\x9D. Work here can change both parts.");
+                 wxString::FromUTF8("\xE2\x80\x9D. ") + missing + "Work here can change both parts.";
         m_status->SetLabel(m_text);
+        m_status->SetToolTip(m_text);
         return;
     }
     const wxString self = core::partName(m_part->part);
-    m_text = self + wxString::FromUTF8(" of \xE2\x80\x9C") + Utf8(m_part->title) + wxString::FromUTF8("\xE2\x80\x9D. ");
+    m_text = self + wxString::FromUTF8(" of \xE2\x80\x9C") + Utf8(m_part->title) + wxString::FromUTF8("\xE2\x80\x9D. ") +
+             missing;
     const bool written = !CurrentSummary(m_project).empty();
     const auto update = core::summaryUpdate(m_project);
     if (!written)

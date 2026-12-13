@@ -9,8 +9,11 @@
 #include <functional>
 #include <optional>
 #include <thread>
+#include <utility>
+#include <vector>
 
 class AgentBar;
+class wxButton;
 class wxStaticText;
 
 // The summary editor's name, for the tests.
@@ -55,6 +58,13 @@ private:
     std::optional<core::FullStack> m_stack; // on the root
     std::optional<core::PartOf> m_part;     // on a part
     wxStaticText *m_status = nullptr;
+    // The Open buttons, with the folder each opens and its part's name.
+    struct OpenButton {
+        wxButton *button;
+        std::filesystem::path folder;
+        wxString part;
+    };
+    std::vector<OpenButton> m_opens;
     wxString m_text;     // the status without the commits since
     wxString m_commits;  // ", 3 commits since", once counted
     bool m_counting = false;

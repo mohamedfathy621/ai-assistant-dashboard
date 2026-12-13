@@ -501,6 +501,20 @@ wxString BenchmarkPanel::AddAll(const std::vector<core::Benchmark> &benchmarks)
     return Save(table);
 }
 
+wxString BenchmarkPanel::Replace(const std::vector<core::Benchmark> &removed,
+                                 const std::vector<core::Benchmark> &added, std::size_t &first)
+{
+    if (m_file.refresh())
+        Reload();
+    if (!m_file.error().empty())
+        return wxString::FromUTF8(m_file.error());
+    if (m_table.done)
+        return "This version is done, so its benchmarks are locked.";
+    auto table = m_table;
+    first = core::replaceBenchmarks(table, removed, added);
+    return Save(table);
+}
+
 void BenchmarkPanel::Delete(std::size_t row)
 {
     if (!IsEditable() || row >= m_table.benchmarks.size())

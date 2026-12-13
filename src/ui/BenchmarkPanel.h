@@ -48,6 +48,11 @@ public:
     void Add(const core::Benchmark &benchmark);
     // Adds several at the end. Returns an error message, or "" if they were saved.
     wxString AddAll(const std::vector<core::Benchmark> &benchmarks);
+    // Removes the benchmarks with the ids of those removed and puts those added
+    // in their place. first is where the added ones start. Returns an error
+    // message, or "" if saved.
+    wxString Replace(const std::vector<core::Benchmark> &removed, const std::vector<core::Benchmark> &added,
+                     std::size_t &first);
     void Delete(std::size_t row);
     // Deletes every benchmark of the version.
     void DeleteAll();

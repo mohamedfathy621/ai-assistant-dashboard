@@ -9,6 +9,7 @@
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
 #include "ui/BenchmarkPanel.h"
+#include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
 #include "ui/InstructionsEditor.h"
 #include "ui/LogPanel.h"
@@ -1238,6 +1239,7 @@ void testPlansPanel(const fs::path &dir)
     }
 
     // A plan's work can be turned into benchmarks, which are linked to it.
+    // Its benchmark is missing: a new list is chosen instead of putting it back.
     plans->Select(1); // Sign in only
     auto *fromPlan = find<wxButton>(plans, "plan-generate-benchmarks");
     CHECK(fromPlan->IsEnabled());
@@ -1247,8 +1249,14 @@ void testPlansPanel(const fs::path &dir)
     g_agent.replies = {R"({"questions":[],"benchmarks":[{"title":"Not wanted","metrics":[]},)"
                        R"({"title":"Password reset","metrics":["Mail arrives"]}]})"};
     const std::size_t asked = g_agent.requests.size();
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage().StartsWith("1 of the plan's benchmarks is missing"));
+        return wxID_NO; // Generate New List
+    });
     dialogs.Expect(wxID_OK); // start
     dialogs.Expect([](wxDialog *dialog) {
+        CHECK(!find<wxStaticText>(dialog, kReplacingNoteName)); // nothing left to replace
         // Untick the first suggestion.
         dynamic_cast<wxCheckBox *>(wxWindow::FindWindowByName(wxCheckBoxNameStr, dialog))->SetValue(false);
         return wxID_OK;
@@ -1258,10 +1266,10 @@ void testPlansPanel(const fs::path &dir)
     CHECK(g_agent.requests.back().prompt.find("<plan>\n# S\n</plan>") != std::string::npos);
     const auto &rows = frame->GetPage(0)->GetBenchmarks()->GetTable().benchmarks;
     CHECK(rows.size() == 3 && rows.back().title == "Password reset");
-    CHECK(plans->GetStatus(1) == "1 benchmark missing"); // Sign in, removed earlier; the new one is linked
+    CHECK(plans->GetStatus(1) == "Up to date"); // linked to the new one only
     {
         const auto linked = core::PlanStore(frame->GetPage(0)->GetProject()).plans().at(1);
-        CHECK(linked.benchmarks.size() == 2 && linked.benchmarks.back().id == rows.back().id);
+        CHECK(linked.benchmarks.size() == 1 && linked.benchmarks.back().id == rows.back().id);
     }
     // Test files for a plan: reviewed, then only new ones are written, inside
     // the project, and added to the plan with their commands.
@@ -1770,6 +1778,105 @@ std::size_t pageOf(MainFrame *frame, const fs::path &folder)
     return wxNOT_FOUND;
 }
 
+void testPlanBenchmarkChoices(const fs::path &dir)
+{
+    // Plan A has x1, x2 and x3; plan B shares x3; y belongs to neither.
+    const fs::path folder = dir / "plan-choices";
+    fs::create_directories(folder);
+    {
+        const core::Project project(folder);
+        core::BenchmarkFile file(project);
+        file.save({0, 0, 1}, {false, {{"x1", {{"one", true}}, true}, {"x2", {{"two"}}}, {"y", {{"why"}}},
+                                     {"x3", {{"three"}}}}});
+        const auto table = file.table({0, 0, 1});
+        core::Plan a{{0, 0, 1}, "", "A", false, {}, {}, 0, "# A", ""};
+        core::linkOnly(a, {table.benchmarks.at(0), table.benchmarks.at(1), table.benchmarks.at(3)});
+        core::Plan b{{0, 0, 1}, "", "B", false, {core::snapshot(table.benchmarks.at(3))}, {}, 0, "# B", ""};
+        const core::PlanStore store(project);
+        store.save(a);
+        store.save(b);
+    }
+    DialogAnswers dialogs;
+    auto *frame = newFrame(dir / "plan-choices-session.txt");
+    frame->Show();
+    frame->OpenFolders({folder});
+    auto *page = frame->GetPage(0);
+    const auto planA = [&] { return core::PlanStore(page->GetProject()).plans().at(0); };
+    const auto titles = [&] {
+        std::string list;
+        for (const core::Benchmark &benchmark : page->GetBenchmarks()->GetTable().benchmarks)
+            list += benchmark.title + " ";
+        return list;
+    };
+    g_agent.state = core::AgentState::Ready;
+
+    // x2 deleted: put back as the plan saved it, without an agent.
+    page->GetBenchmarks()->Delete(1);
+    g_agent.requests.clear();
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage().StartsWith("1 of the plan's benchmarks is missing from the table"));
+        CHECK(ask->GetExtendedMessage().Contains(wxString::FromUTF8("\xE2\x80\xA2 x2")));
+        return wxID_YES; // Add Missing
+    });
+    CHECK(page->GenerateFromPlan(planA()));
+    CHECK(g_agent.requests.empty() && titles() == "x1 y x3 x2 ");
+    CHECK(core::checkPlan(planA(), page->GetBenchmarks()->GetTable()).upToDate());
+    // Cancelled: nothing changes.
+    page->GetBenchmarks()->Delete(3);
+    dialogs.Expect(wxID_CANCEL);
+    CHECK(!page->GenerateFromPlan(planA()));
+    CHECK(titles() == "x1 y x3 ");
+    // Missing ones can also be replaced by a new list, which is the next case too.
+    {
+        core::Plan a = planA();
+        core::acceptChanges(a, page->GetBenchmarks()->GetTable()); // x1, x3
+        core::PlanStore(page->GetProject()).save(a);
+    }
+
+    // Nothing missing: no question; the agent's list replaces x1, and x3 stays for B.
+    g_agent.replies = {R"({"questions":[],"benchmarks":[{"title":"n1","metrics":["new one"]},)"
+                       R"({"title":"n2","metrics":[]}]})"};
+    dialogs.Expect([](wxDialog *dialog) {
+        bool told = false;
+        for (wxWindow *child : dialog->GetChildren()) {
+            if (auto *text = dynamic_cast<wxStaticText *>(child))
+                told = told || text->GetLabel().Contains("in place of the benchmarks it has now");
+        }
+        CHECK(told);
+        return wxID_OK; // start
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *note = find<wxStaticText>(dialog, kReplacingNoteName);
+        CHECK(note);
+        if (note) {
+            const wxString text = note->GetLabel();
+            CHECK(text.Contains(wxString::FromUTF8("replaces the plan's benchmarks, which are deleted:\n\xE2\x80\xA2 x1 (done)")));
+            CHECK(text.Contains("Their Met and Done checks are lost."));
+            CHECK(text.Contains(wxString::FromUTF8("another plan uses them too, but are no longer this plan's:\n\xE2\x80\xA2 x3")));
+            CHECK(!text.Contains(wxString::FromUTF8("\xE2\x80\xA2 y")));
+        }
+        CHECK(find<wxButton>(dialog, "Replace with 2 Benchmarks"));
+        return wxID_OK;
+    });
+    CHECK(page->GenerateFromPlan(planA()));
+    CHECK(g_agent.requests.size() == 1);
+    // The agent is told of the benchmarks that stay, not of those it replaces.
+    CHECK(contains(g_agent.requests.back().prompt, "x3") && !contains(g_agent.requests.back().prompt, "\"x1\""));
+    CHECK(titles() == "n1 n2 y x3 ");
+    const auto &rows = page->GetBenchmarks()->GetTable().benchmarks;
+    const core::Plan a = planA();
+    CHECK(a.benchmarks.size() == 2 && a.benchmarks.at(0).id == rows.at(0).id && a.benchmarks.at(1).id == rows.at(1).id);
+    CHECK(core::checkPlan(a, page->GetBenchmarks()->GetTable()).upToDate());
+    const core::Plan b = core::PlanStore(page->GetProject()).plans().at(1);
+    CHECK(b.title == "B" && core::checkPlan(b, page->GetBenchmarks()->GetTable()).upToDate());
+
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    g_agent.state = core::AgentState::NotInstalled;
+    CHECK(dialogs.AllUsed());
+}
+
 void testFullStack(const fs::path &dir)
 {
     const fs::path stacks = dir / L"stacks \x0645";
@@ -1800,8 +1907,11 @@ void testFullStack(const fs::path &dir)
     CHECK(fs::exists(core::agentsFile(front)) && fs::exists(core::agentsFile(back)));
     // A tab for the root and one for each part; the root is shown.
     CHECK(frame->GetTabs()->GetPageCount() == 3);
-    CHECK(frame->GetTabs()->GetPageText(0) == "My Shop" && frame->GetTabs()->GetPageText(1) == "my-shop-frontend" &&
-          frame->GetTabs()->GetPageText(2) == "my-shop-backend");
+    // Each tab says what its project is.
+    const wxString dot = wxString::FromUTF8(" \xC2\xB7 ");
+    CHECK(frame->GetTabs()->GetPageText(0) == "My Shop" + dot + "Full stack");
+    CHECK(frame->GetTabs()->GetPageText(1) == "my-shop-frontend" + dot + "Frontend");
+    CHECK(frame->GetTabs()->GetPageText(2) == "my-shop-backend" + dot + "Backend");
     CHECK(frame->GetTabs()->GetSelection() == 0);
     // Always a new folder: the same title is refused.
     dialogs.Expect([&](wxDialog *dialog) {
@@ -1934,6 +2044,24 @@ void testFullStack(const fs::path &dir)
     frame->Show();
     frame->RestoreSession();
     CHECK(frame->GetTabs()->GetPageCount() == 3);
+    frame->Close();
+    wxTheApp->ProcessIdle();
+
+    // A part is known from its own marker, even when the other part is gone.
+    fs::rename(back, root / "moved");
+    frame = newFrame(dir / "full-stack-alone.txt");
+    frame->Show();
+    frame->OpenFolders({front});
+    CHECK(frame->GetTabs()->GetPageCount() == 1 && frame->GetTabs()->GetPageText(0) == "my-shop-frontend" + dot + "Frontend");
+    CHECK(frame->GetPage(0)->GetFullStackBar()->GetStatus().Contains(
+        "The backend is not found at " + wxString((fs::path("..") / "my-shop-backend").wstring()) + "."));
+    CHECK(!find<wxButton>(frame->GetPage(0), "open-other-part")->IsEnabled());
+    frame->OpenFolders({root});
+    CHECK(frame->GetTabs()->GetPageCount() == 2); // the root; the backend is reported missing
+    CHECK(frame->GetStatusBar()->GetStatusText().Contains("not found"));
+    CHECK(frame->GetCurrentPage()->GetFullStackBar()->GetStatus().Contains("The backend is not found at my-shop-backend."));
+    CHECK(find<wxButton>(frame->GetCurrentPage(), "open-frontend")->IsEnabled());
+    CHECK(!find<wxButton>(frame->GetCurrentPage(), "open-backend")->IsEnabled());
     frame->Close();
     wxTheApp->ProcessIdle();
     g_agent.state = core::AgentState::NotInstalled;
@@ -2145,6 +2273,7 @@ int main(int argc, char **argv)
     testImplementPlan(dir);
     testEvaluatePlan(dir);
     testFullStack(dir);
+    testPlanBenchmarkChoices(dir);
     testStopping(dir);
     testUsage(dir);
     removeTree(dir);
