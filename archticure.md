@@ -129,6 +129,7 @@ V-1.1.1
 3- when generating new benchmarks from a specific plan and accepting those bench marks and adding them the bench marks related to a plan should be replaced entierly by the new ones genrated by agent by only for this specifc plan
 
 details:
+
 - the type marker is the part's .ai-dashboard/project.json ("fullStackPart"); the type is shown on the tab and in the full stack bar, and is detected even if the other part or the root is missing
 - generate benchmarks for plan A with x1, x2, x3:
   - none missing from the table: the agent's new list replaces x1, x2, x3 once accepted
@@ -138,7 +139,30 @@ details:
 - a plan written for every benchmark of the version is replaced the same way: every benchmark of the version not linked to another plan, and it is linked to the new ones only
 
 V-1.2.0
-9- should contain specific front end options
+1- should contain specific front end options and displays
+
+2- when a front end folder is open a front end tag should be displayed and should be colored in contrast with the app background to be easily noticable by the user
+
+3- the user can use a front end template repo which the agent can clone and use
+
+4- when the agent clones a front end template repo the agent should delete it's current commit tree and generate an entiery new commit tree with the first commit as initiated front end repo and generate an agents.md file if it does not exist that summarizes the repo and if it does exsist read the repo again and update it
+
+5- there should be an option for front end projects to implement a complete front end project from the feautres in the back end
+
+6- when using a cloned front end repo the agent should utilizes it's components first and build upon them not create entierly now components unless absloutly needed
+
+7- when implementing a front end project from the backend feautres the front end implementation should try it's best to follow the versioning of the back end meaning if feautre x1 was implemented in the version x in the back end the screen or the ui for it in the front end should be implemented in version 1 and so on
+
+details:
+
+- only frontends of full stack projects made by the app get these options; plain projects come in a later version
+- the frontend tab shows a FRONTEND badge in a colour that stands out in both themes, and a dot of that colour on its tab
+- the frontend bar has Use Template... and Build from Backend..., and shows the template used and the backend versions built
+- a template (git URL or local folder) can be given in New Full Stack Project or later in the frontend bar
+- the app clones the template and drops its history; the agent then reads it and writes AGENTS.md (what the template is, how to run it, its components, merged with the template's own AGENTS.md if it has one); then the app makes the first commit "Initiate frontend repo from <template>"
+- AGENTS.md of a frontend made from a template tells agents to use and extend the template's components first, and to create new ones only when none fits
+- Build from Backend reads the backend's versions from its files; only versions marked done are built, each into the frontend version with the same number
+- the build is one shot: for each version, oldest first, the agent writes the frontend benchmarks, a plan, and implements it, with no review in between; it stops only on a failure
 
 V-1.3.0
 10- should contain specific back end options
