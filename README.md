@@ -130,10 +130,14 @@ are for and their status. With a plan selected:
   marked new. **Accept Changes** makes the plan follow the table as it is now; the plan's
   text is not changed. The status column says the same in short, such as "Up to date" or
   "1 benchmark edited, 1 missing".
-- **Generate Benchmarks...** asks the agent for benchmarks that the plan's work needs and
-  the table does not have yet. You choose which to add, as with **Generate...**, and the
-  ones added are linked to the plan. If the existing benchmarks already cover the plan,
-  it says so.
+- **Generate Benchmarks...** asks the agent for a new list of benchmarks for the plan's
+  work. You choose which to keep, as with **Generate...**, and they replace the plan's
+  benchmarks: the review lists those that will be deleted, and warns when their Met or
+  Done checks would be lost. A benchmark that another plan uses too stays as it is, still
+  linked to that plan, and only stops being this plan's. Other benchmarks are not
+  touched. If some of the plan's benchmarks are missing from the table, the app first asks
+  whether to put them back as the plan saved them, without an agent and not met, or to
+  generate a new list.
 - **Write Tests...** asks the agent for test files that check the plan's metrics, each
   with the command that runs it. You review every file, its content and command (which
   you can edit) and the metrics it checks, and can ask for changes. The app, not the
@@ -207,6 +211,11 @@ work: changes to the frontend change only the frontend's files, and the same for
 backend. Its **Summary** section says what the other part needs to know: the backend's API
 and data models, or the frontend's requests. Each part's `.ai-dashboard/project.json`
 records which part it is, and the root's records both.
+
+The app tells the parts apart by their own `project.json` alone, so a part is recognized
+however it is opened, even if the other part or the root was moved. Each tab shows the
+type, such as "my-shop-frontend · Frontend", and the bar says when another part cannot be
+found.
 
 Opening the root opens a tab for the root and one for each part. A bar at the top of these
 tabs opens the other parts, and on a part shows how old its summary is and, with git, how
