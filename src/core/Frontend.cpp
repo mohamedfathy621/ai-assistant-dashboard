@@ -208,6 +208,8 @@ std::string TemplateWriter::write(const std::string &templateAgents, std::stop_t
         "- List its reusable components, each with its path and what it is for, so that new screens are built from "
         "them instead of new ones.\n"
         "- Note its conventions, such as naming, file structure, routing and how it calls an API.\n"
+        "- Describe only the template, not the project it is now part of: AGENTS.md already has the project and "
+        "the rules for agents.\n"
         "- Describe the template as it is, from its files. Be short and exact: Markdown lists and code spans, no "
         "introduction. Use headings of level 3 or smaller only.\n";
     if (const std::string own = trimmed(templateAgents); !own.empty())

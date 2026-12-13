@@ -166,7 +166,11 @@ VersionBuild FrontendBuilder::build(const BackendVersion &backend, std::stop_tok
         std::string instructions = m_frontend.loadInstructions(backend.version);
         if (trimmed(instructions).empty()) {
             instructions = "Build the frontend for the features of the backend's " + name +
-                           ", as its benchmarks describe.\n";
+                           ", as its benchmarks describe.\n\n"
+                           "No one is there to look at the screen, there is no browser and the backend is not "
+                           "running. Check each metric by running commands, such as tests you write in the "
+                           "frontend's folder, against a stand-in that answers as the backend's API does in its "
+                           "AGENTS.md, not by calling the backend.\n";
             if (const std::string own = trimmed(backend.instructions); !own.empty())
                 instructions += "\nThe backend's instructions for " + name + ":\n\n" + own + "\n";
             m_frontend.saveInstructions(backend.version, instructions);
@@ -241,8 +245,9 @@ std::vector<Benchmark> FrontendBuilder::writeBenchmarks(const BackendVersion &ba
         "Do not change, create or delete any files, and do not run commands: only reply.\n\n"
         "Rules:\n"
         "- A benchmark is one screen or piece of the interface, with a short title.\n"
-        "- Give each one to three success metrics that can be checked in the running frontend, against the "
-        "backend's API as its AGENTS.md describes it.\n"
+        "- Give each one to three success metrics that an agent can check by running commands in the frontend's "
+        "folder, such as the frontend's tests, with no browser, no person and no backend running: where the backend "
+        "is needed, against a stand-in that answers as its API does in its AGENTS.md.\n"
         "- Cover every feature of the backend's benchmarks below that a user sees or uses. Leave out what is only "
         "inside the backend.\n"
         "- Build on what the frontend already has, following its AGENTS.md: if it started from a template, use "
