@@ -21,6 +21,8 @@ The roadmap is in [archticure.md](archticure.md).
   `AGENTS.md` and git repository, that open together in tabs.
 - Start its frontend from a template repository, and let the agent build the frontend for
   each version of the backend that is done.
+- Keep the backend's database schema and OpenAPI document for each version, and save ERD
+  and architecture diagrams as Mermaid or PNG.
 
 Everything is saved inside the project, where agents can read it too:
 
@@ -257,6 +259,40 @@ backend's benchmarks and summary, writes a plan and implements it, as with
 version as "Build the frontend for the backend's V-x". The build stops at the first
 version that is not finished, and a summary says what became of each. The bar shows the
 template and which versions were built.
+
+### The backend
+
+A backend's tab has a sky blue dot, and its bar a **BACKEND** tag. The bar says in which
+version the schema and the API docs were last updated. As with the frontend, these
+options are only for backends of full stack projects made by the app.
+
+Agents keep two files at the backend's root up to date, and AGENTS.md tells them to:
+
+    db-schema.json    the database schema: tables, columns, types, keys and references
+    openapi.json      the API's OpenAPI 3.1 document, once it is started
+
+After every update, the app saves the file as the version's snapshot, in
+`.ai-dashboard/schema/V-x.json` and `.ai-dashboard/openapi/V-x.json`. An update is a
+benchmark that an agent implements, after which the snapshot goes into the benchmark's
+commit, or a change made in the windows below. A version keeps its snapshots once it is
+marked done, and the next version starts its own. A file that cannot be read is not saved
+as a snapshot, and the agent log says why.
+
+- **Schema...** shows any version's schema, table by table, and what changed since the
+  version before. **Update Schema** lets the agent read the backend's models and
+  migrations and say what it found. Nothing is saved until you accept, and then
+  `db-schema.json` and the snapshot are committed, without your other changes.
+- **API Docs...** does the same for the OpenAPI document, with each version's endpoints.
+  **Initialize OpenAPI** lets the agent write it from the code. Once it is saved, agents
+  are told to keep it up to date, and **Build from Backend...** gives the frontend's agent
+  the backend's OpenAPI document of the version it builds.
+- **Diagrams...** is on every bar of a full stack project. It saves the ERD of any
+  version's schema, which the app makes without an agent, or the architecture of the
+  whole project. For the architecture, the agent reads both parts and describes their
+  components and how they connect. The description is kept in the root's
+  `.ai-dashboard/architecture.json`, so the diagram can be saved again without the agent.
+  Either diagram is saved as a Markdown file with a Mermaid diagram, which GitHub and VS
+  Code show, or as a PNG image that the app draws itself. Both are shown before you save.
 
 ## Version control
 
