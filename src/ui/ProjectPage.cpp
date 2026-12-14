@@ -48,6 +48,8 @@ ProjectPage::ProjectPage(wxWindow *parent, core::Project project, AgentBar &agen
             RefreshFromDisk();
             UpdateVersionList(); // a build adds versions
         });
+        // The backend's schema and API docs are updated for the latest version.
+        m_fullStack->SetVersionSource([this] { return m_versions.empty() ? m_version : m_versions.back(); });
     }
     sizer->Add(splitter, wxSizerFlags(1).Expand());
     SetSizer(sizer);
@@ -699,6 +701,8 @@ bool ProjectPage::ImplementPlan(const core::Plan &plan)
     summary.SetExtendedMessage(report);
     summary.ShowModal();
 
+    if (m_fullStack)
+        m_fullStack->Reload(); // a backend's schema and API docs may have new snapshots
     // The other part relies on this one's summary.
     if (!steps.empty() && m_fullStack && !m_fullStack->GetPartName().empty()) {
         const wxString part = m_fullStack->GetPartName();

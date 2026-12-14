@@ -405,8 +405,10 @@ std::vector<fs::path> MainFrame::AddTabs(const std::vector<fs::path> &folders)
         });
         m_tabs->AddPage(page, page->GetTitle(), true);
         m_tabs->SetPageToolTip(m_tabs->GetPageCount() - 1, path);
-        if (core::projectType(page->GetProject()) == core::ProjectType::Frontend)
+        if (const auto type = core::projectType(page->GetProject()); type == core::ProjectType::Frontend)
             m_tabs->SetPageBitmap(m_tabs->GetPageCount() - 1, FrontendDot(this));
+        else if (type == core::ProjectType::Backend)
+            m_tabs->SetPageBitmap(m_tabs->GetPageCount() - 1, BackendDot(this));
     }
     UpdateView();
     return missing;

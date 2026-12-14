@@ -1,13 +1,16 @@
 #include "check.h"
 #include "core/Agent.h"
+#include "core/Diagrams.h"
 #include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Plans.h"
 #include "core/Process.h"
+#include "core/Schema.h"
 #include "core/Session.h"
 #include "core/Settings.h"
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
+#include "ui/BackendViews.h"
 #include "ui/BenchmarkPanel.h"
 #include "ui/GenerateBenchmarks.h"
 #include "ui/GeneratePlan.h"
@@ -31,6 +34,14 @@
 #include <wx/checklst.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
+#include <wx/filedlg.h>
+#include <wx/image.h>
+#include <wx/log.h>
+#include <wx/statbmp.h>
+#include <wx/listctrl.h>
+#include <wx/radiobox.h>
+#include <wx/scrolwin.h>
+#include <wx/treectrl.h>
 #include <wx/init.h>
 #include <wx/menu.h>
 #include <wx/modalhook.h>
@@ -1852,7 +1863,7 @@ void testFrontend(const fs::path &dir)
     CHECK(contains(core::runProcess(program, {L"-C", front.wstring(), L"log", L"--format=%s"}, {}, {}).output,
                    "Initiate frontend repo from "));
 
-    // The frontend stands out: its tag and the dot on its tab; the backend has neither.
+    // The frontend stands out: its tag and the dot on its tab; the backend has its own, the root neither.
     auto *frontPage = frame->GetCurrentPage();
     auto *tag = find<wxPanel>(frontPage, "frontend-tag");
     CHECK(tag && tag->GetBackgroundColour() == FrontendColour());
@@ -1863,7 +1874,9 @@ void testFrontend(const fs::path &dir)
         if (i != frontIndex) {
             CHECK(!find<wxPanel>(frame->GetPage(i), "frontend-tag"));
             CHECK(!find<wxButton>(frame->GetPage(i), "build-from-backend"));
-            CHECK(!frame->GetTabs()->GetPageBitmap(i).IsOk());
+            const bool backend = core::projectType(frame->GetPage(i)->GetProject()) == core::ProjectType::Backend;
+            CHECK(frame->GetTabs()->GetPageBitmap(i).IsOk() == backend);
+            CHECK((find<wxPanel>(frame->GetPage(i), "backend-tag") != nullptr) == backend);
         }
     }
     CHECK(frontPage->GetFullStackBar()->GetStatus().Contains("From the template ui-template."));
@@ -1939,6 +1952,284 @@ void testFrontend(const fs::path &dir)
     CHECK(!frontPage->GetFullStackBar()->BuildFromBackend());
 
     g_agent.onAsk = nullptr;
+    g_agent.state = core::AgentState::NotInstalled;
+    frame->Close();
+    wxTheApp->ProcessIdle();
+    CHECK(dialogs.AllUsed());
+}
+
+// Chooses the item of a choice or radio box, as the user would.
+template <typename Control>
+void choose(Control *control, int item, wxEventType type)
+{
+    control->SetSelection(item);
+    wxCommandEvent event(type, control->GetId());
+    event.SetEventObject(control);
+    event.SetInt(item);
+    control->ProcessWindowEvent(event);
+}
+
+void testBackend(const fs::path &dir)
+{
+    const fs::path program = core::Git::find();
+    if (program.empty())
+        return;
+    SetEnvironmentVariableW(L"GIT_AUTHOR_NAME", L"Test");
+    SetEnvironmentVariableW(L"GIT_AUTHOR_EMAIL", L"test@example.com");
+    SetEnvironmentVariableW(L"GIT_COMMITTER_NAME", L"Test");
+    SetEnvironmentVariableW(L"GIT_COMMITTER_EMAIL", L"test@example.com");
+    const fs::path stacks = dir / "backend-stacks";
+    fs::create_directories(stacks);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(stacks, "Books", gitProblem);
+    const fs::path front = root / "books-frontend", back = root / "books-backend";
+    {
+        const core::Project backend(back);
+        core::BenchmarkFile file(backend);
+        file.save({1, 0, 0}, {false, {{"Books API", {{"Lists books"}}}}});
+    }
+    const core::Git git(back);
+    git.commitAll("Benchmarks", {});
+    const auto lastCommit = [&] {
+        return core::runProcess(program, {L"-C", back.wstring(), L"log", L"-1", L"--format=%s"}, {}, {}).output;
+    };
+
+    DialogAnswers dialogs;
+    auto *frame = newFrame(dir / "backend-session.txt");
+    frame->Show();
+    frame->OpenFolders({root});
+    CHECK(frame->GetTabs()->GetPageCount() == 3);
+    auto *backPage = frame->GetPage(pageOf(frame, back));
+    auto *frontPage = frame->GetPage(pageOf(frame, front));
+    auto *rootPage = frame->GetPage(pageOf(frame, root));
+
+    // The backend stands out in a colour of its own, and has its own buttons.
+    auto *tag = find<wxPanel>(backPage, "backend-tag");
+    CHECK(tag && tag->GetBackgroundColour() == BackendColour() && BackendColour() != FrontendColour());
+    CHECK(find<wxStaticText>(backPage, "backend-tag-text")->GetLabel() == "BACKEND");
+    CHECK(frame->GetTabs()->GetPageBitmap(frame->GetTabs()->GetPageIndex(backPage)).IsOk());
+    CHECK(find<wxButton>(backPage, "show-schema") && find<wxButton>(backPage, "show-api-docs"));
+    for (ProjectPage *page : {frontPage, rootPage})
+        CHECK(!find<wxButton>(page, "show-schema") && !find<wxButton>(page, "show-api-docs"));
+    for (ProjectPage *page : {backPage, frontPage, rootPage})
+        CHECK(find<wxButton>(page, "show-diagrams"));
+    FullStackBar *bar = backPage->GetFullStackBar();
+    CHECK(bar->GetStatus().Contains("No schema yet. OpenAPI not started."));
+
+    // The schema: none yet, then read by the agent and saved after the user's review.
+    g_agent.state = core::AgentState::Ready;
+    g_agent.requests.clear();
+    const std::string column = R"("primaryKey":false,"nullable":true,"unique":false,"default":"",)";
+    g_agent.replies = {
+        R"({"database":"SQLite","tables":[{"name":"books","columns":[)"
+        R"({"name":"id","type":"INTEGER","primaryKey":true,"nullable":false,"unique":false,"default":"","referencesTable":"","referencesColumn":""},)"
+        R"({"name":"title","type":"TEXT",)" + column + R"("referencesTable":"","referencesColumn":""},)"
+        R"({"name":"author_id","type":"INTEGER",)" + column + R"("referencesTable":"authors","referencesColumn":"id"}]},)"
+        R"({"name":"authors","columns":[)"
+        R"({"name":"id","type":"INTEGER","primaryKey":true,"nullable":false,"unique":false,"default":"","referencesTable":"","referencesColumn":""}]}]})"};
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kSchemaViewName);
+        CHECK(find<wxStaticText>(dialog, "schema-summary")->GetLabel() == "No schema yet.");
+        CHECK(!find<wxChoice>(dialog, "schema-version")->IsEnabled());
+        CHECK(find<wxButton>(dialog, "update-schema")->GetLabel() == "Update Schema with Test Agent...");
+        return kUpdateDocId;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Let Test Agent read the backend's code and update its schema for V-1.0.0?");
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *save = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(save && save->GetMessage() == "Save the schema Test Agent found for V-1.0.0?");
+        CHECK(save->GetExtendedMessage().StartsWith("SQLite, 2 tables.\n\nTables:\n- books: 3 columns\n- authors: 1 column"));
+        CHECK(save->GetExtendedMessage().EndsWith("V-1.0.0's snapshot, in a commit of its own."));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxStaticText>(dialog, "schema-summary")->GetLabel() == "SQLite, 2 tables");
+        auto *choice = find<wxChoice>(dialog, "schema-version");
+        CHECK(choice->GetCount() == 1 && choice->GetString(0) == "V-1.0.0 (current)");
+        auto *tables = find<wxTreeCtrl>(dialog, "schema-tables");
+        CHECK(tables->GetCount() == 6); // 2 tables and 4 columns
+        wxTreeItemIdValue cookie;
+        const wxTreeItemId books = tables->GetFirstChild(tables->GetRootItem(), cookie);
+        CHECK(tables->GetItemText(books) == "books");
+        wxTreeItemIdValue inner;
+        CHECK(tables->GetItemText(tables->GetFirstChild(books, inner)) == "id: INTEGER, primary key, not null");
+        CHECK(find<wxStaticText>(dialog, "schema-since")->GetLabel() == "The first version with a schema.");
+        return wxID_CANCEL;
+    });
+    CHECK(bar->ShowSchema());
+    CHECK(g_agent.requests.size() == 1 && g_agent.requests.at(0).folder == back && !g_agent.requests.at(0).allowWorking);
+    CHECK(core::parseSchema(core::readTextFile(back / "db-schema.json")).tables.size() == 2);
+    CHECK(fs::exists(back / ".ai-dashboard" / "schema" / "V-1.0.0.json"));
+    CHECK(contains(lastCommit(), "Add the database schema for V-1.0.0") && git.changes({}).empty());
+    CHECK(contains(core::readTextFile(back / "AGENTS.md"), "Keep db-schema.json up to date"));
+    CHECK(bar->GetStatus().Contains("Schema updated in V-1.0.0. OpenAPI not started."));
+
+    // V-1.0.0 is done; V-1.1.0 changes the schema by hand. It becomes V-1.1.0's snapshot.
+    {
+        const core::Project backend(back);
+        core::BenchmarkFile file(backend);
+        file.save({1, 0, 0}, {true, {{"Books API", {{"Lists books", true}}, true, true, true}}});
+        file.save({1, 1, 0}, {false, {{"Orders API", {{"Takes orders"}}}}});
+    }
+    backPage->RefreshFromDisk();
+    core::DbSchema changed = core::parseSchema(core::readTextFile(back / "db-schema.json"));
+    changed.tables.at(0).columns.push_back({"isbn", "TEXT"});
+    core::writeTextFile(back / "db-schema.json", core::schemaText(changed));
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *choice = find<wxChoice>(dialog, "schema-version");
+        CHECK(choice->GetCount() == 2 && choice->GetSelection() == 1 && choice->GetString(1) == "V-1.1.0 (current)");
+        CHECK(find<wxStaticText>(dialog, "schema-since")->GetLabel() == "Changes since V-1.0.0:");
+        auto *changes = find<wxListBox>(dialog, "schema-changes");
+        CHECK(changes->GetCount() == 1 && changes->GetString(0) == "Column books.isbn added");
+        choose(choice, 0, wxEVT_CHOICE);
+        CHECK(find<wxStaticText>(dialog, "schema-since")->GetLabel() == "The first version with a schema.");
+        CHECK(changes->GetCount() == 0);
+        return wxID_CANCEL;
+    });
+    CHECK(bar->ShowSchema());
+    CHECK(fs::exists(back / ".ai-dashboard" / "schema" / "V-1.1.0.json"));
+    CHECK(bar->GetStatus().Contains("Schema updated in V-1.1.0."));
+    // Like the hand edit, the snapshot is left for the user to commit.
+    CHECK(git.changes({}).size() == 3); // db-schema.json, the snapshot and benchmarks.json
+    git.commitAll("Schema by hand", {});
+
+    // OpenAPI: initialized by the agent, then kept per version.
+    const std::string api = R"({"document":"{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Books\",\"version\":\"1.0.0\"},)"
+                            R"(\"paths\":{\"/api/books\":{\"get\":{\"summary\":\"List the books\"}}}}"})";
+    g_agent.requests.clear();
+    g_agent.replies = {api};
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kApiDocsViewName && find<wxButton>(dialog, "init-openapi"));
+        CHECK(find<wxStaticText>(dialog, "api-summary")->GetLabel() == "Not started.");
+        return kUpdateDocId;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Let Test Agent write the backend's OpenAPI document for V-1.1.0?");
+        CHECK(ask->GetExtendedMessage().Contains("agents that work on the backend are told to keep it up to date"));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *save = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(save && save->GetExtendedMessage().StartsWith("Books 1.0.0, OpenAPI 3.1.0, 1 endpoint."));
+        CHECK(save->GetExtendedMessage().Contains("- GET /api/books: List the books"));
+        CHECK(save->GetExtendedMessage().EndsWith("AGENTS.md tells agents to keep it up to date."));
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxButton>(dialog, "update-openapi") && !find<wxButton>(dialog, "init-openapi"));
+        auto *endpoints = find<wxListCtrl>(dialog, "api-endpoints");
+        CHECK(endpoints->GetItemCount() == 1 && endpoints->GetItemText(0, 0) == "GET" &&
+              endpoints->GetItemText(0, 1) == "/api/books" && endpoints->GetItemText(0, 2) == "List the books");
+        CHECK(find<wxStaticText>(dialog, "api-summary")->GetLabel() == "Books 1.0.0, 1 endpoint");
+        CHECK(find<wxStaticText>(dialog, "api-since")->GetLabel() == "The first version with an OpenAPI document.");
+        return wxID_CANCEL;
+    });
+    CHECK(bar->ShowApiDocs());
+    CHECK(contains(lastCommit(), "Add the OpenAPI document for V-1.1.0") && git.changes({}).empty());
+    CHECK(contains(core::readTextFile(back / "AGENTS.md"), "Keep openapi.json up to date"));
+    CHECK(bar->GetStatus().Contains("Schema updated in V-1.1.0. OpenAPI updated in V-1.1.0."));
+    // The same again: nothing to save.
+    g_agent.replies = {api};
+    dialogs.Expect(kUpdateDocId);
+    dialogs.Expect(wxID_YES);
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *same = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(same && same->GetMessage() == "The OpenAPI document is up to date.");
+        return wxID_OK;
+    });
+    dialogs.Expect(wxID_CANCEL);
+    CHECK(!bar->ShowApiDocs());
+    CHECK(contains(g_agent.requests.back().prompt, "<current-document>"));
+
+    // Diagrams, from the frontend: the ERD as Mermaid and as an image, then the architecture.
+    const fs::path saved = dir / "diagrams";
+    g_agent.requests.clear();
+    g_agent.replies = {R"({"nodes":[{"id":"web","label":"Web","kind":"frontend","group":"frontend","technology":""},)"
+                       R"({"id":"api","label":"API","kind":"service","group":"backend","technology":"Flask"},)"
+                       R"({"id":"db","label":"Books DB","kind":"database","group":"backend","technology":"SQLite"}],)"
+                       R"("edges":[{"from":"web","to":"api","label":"REST"},{"from":"api","to":"db","label":"SQL"}]})"};
+    const auto saveAs = [&](const char *name, const char *expected) {
+        dialogs.Expect([=](wxDialog *dialog) {
+            auto *file = dynamic_cast<wxFileDialog *>(dialog);
+            CHECK(file && file->GetFilename() == expected);
+            if (file)
+                file->SetPath((saved / name).wstring());
+            return wxID_OK;
+        });
+        dialogs.Expect([](wxDialog *dialog) {
+            auto *done = dynamic_cast<wxMessageDialog *>(dialog);
+            CHECK(done && done->GetMessage() == "The diagram is saved.");
+            return wxID_OK;
+        });
+    };
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(dialog->GetName() == kDiagramsName);
+        CHECK(find<wxRadioBox>(dialog, "diagram-kind")->GetSelection() == 0);
+        CHECK(find<wxChoice>(dialog, "diagram-version")->GetCount() == 2);
+        auto *mermaid = find<wxTextCtrl>(dialog, "diagram-mermaid");
+        CHECK(mermaid->IsShown() && !find<wxScrolledWindow>(dialog, "diagram-preview")->IsShown());
+        CHECK(mermaid->GetValue().StartsWith("# Books ERD, V-1.1.0\n\n```mermaid\nerDiagram\n"));
+        CHECK(mermaid->GetValue().Contains("authors |o--o{ books : \"author_id\""));
+        return kSaveDiagramId;
+    });
+    saveAs("erd.md", "erd-V-1.1.0.md");
+    dialogs.Expect([](wxDialog *dialog) {
+        choose(find<wxRadioBox>(dialog, "diagram-format"), 1, wxEVT_RADIOBOX);
+        CHECK(find<wxScrolledWindow>(dialog, "diagram-preview")->IsShown());
+        CHECK(!find<wxTextCtrl>(dialog, "diagram-mermaid")->IsShown());
+        CHECK(find<wxStaticBitmap>(dialog, "diagram-image")->GetBitmap().GetWidth() > 200);
+        return kSaveDiagramId;
+    });
+    saveAs("erd.png", "erd-V-1.1.0.png");
+    dialogs.Expect([](wxDialog *dialog) {
+        choose(find<wxRadioBox>(dialog, "diagram-kind"), 1, wxEVT_RADIOBOX);
+        CHECK(find<wxStaticText>(dialog, "diagram-note")->GetLabel().Contains("not described yet"));
+        CHECK(!find<wxButton>(dialog, "save-diagram")->IsEnabled());
+        CHECK(find<wxStaticText>(dialog, "architecture-status")->GetLabel() == "Not described yet.");
+        return kDescribeArchitectureId;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        auto *ask = dynamic_cast<wxMessageDialog *>(dialog);
+        CHECK(ask && ask->GetMessage() == "Let Test Agent read both parts and describe the project's architecture?");
+        return wxID_YES;
+    });
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxRadioBox>(dialog, "diagram-kind")->GetSelection() == 1);
+        CHECK(find<wxRadioBox>(dialog, "diagram-format")->GetSelection() == 1);
+        CHECK(find<wxStaticText>(dialog, "architecture-status")->GetLabel() == "Described just now.");
+        CHECK(find<wxButton>(dialog, "save-diagram")->IsEnabled());
+        return kSaveDiagramId;
+    });
+    saveAs("architecture.png", "architecture.png");
+    dialogs.Expect([](wxDialog *dialog) {
+        choose(find<wxRadioBox>(dialog, "diagram-format"), 0, wxEVT_RADIOBOX);
+        CHECK(find<wxTextCtrl>(dialog, "diagram-mermaid")->GetValue().Contains("n_web -->|\"REST\"| n_api"));
+        return wxID_CANCEL;
+    });
+    CHECK(frontPage->GetFullStackBar()->ShowDiagrams());
+    CHECK(g_agent.requests.size() == 1 && g_agent.requests.at(0).folder == root);
+    CHECK(core::readTextFile(saved / "erd.md").starts_with("# Books ERD, V-1.1.0\n\n```mermaid\nerDiagram\n"));
+    for (const char *image : {"erd.png", "architecture.png"}) {
+        wxImage loaded;
+        {
+            wxLogNull quiet;
+            CHECK(loaded.LoadFile((saved / image).wstring(), wxBITMAP_TYPE_PNG));
+        }
+        CHECK(loaded.IsOk() && loaded.GetWidth() > 300 && loaded.GetHeight() > 150);
+    }
+    CHECK(core::loadArchitecture(root) && core::loadArchitecture(root)->architecture.nodes.size() == 3);
+    // From the root, the architecture is there already.
+    dialogs.Expect([](wxDialog *dialog) {
+        CHECK(find<wxStaticText>(dialog, "architecture-status")->GetLabel() == "Described just now.");
+        return wxID_CANCEL;
+    });
+    CHECK(!rootPage->GetFullStackBar()->ShowDiagrams());
+
     g_agent.state = core::AgentState::NotInstalled;
     frame->Close();
     wxTheApp->ProcessIdle();
@@ -2140,7 +2431,7 @@ void testFullStack(const fs::path &dir)
     CHECK(backBar->GetStatus().Contains("Summary for the frontend updated just now"));
     if (!core::Git::find().empty()) {
         CHECK(waitFor([&] { return !backBar->IsCounting(); }));
-        CHECK(backBar->GetStatus().EndsWith("updated just now, 0 commits since."));
+        CHECK(backBar->GetStatus().EndsWith("updated just now, 0 commits since. No schema yet. OpenAPI not started."));
     }
     // Unchanged: closed without asking; changed: asks first.
     dialogs.Expect(wxID_CANCEL);
@@ -2442,6 +2733,7 @@ int main(int argc, char **argv)
     testFullStack(dir);
     testPlanBenchmarkChoices(dir);
     testFrontend(dir);
+    testBackend(dir);
     testStopping(dir);
     testUsage(dir);
     removeTree(dir);

@@ -131,6 +131,7 @@ std::string saveDoc(const Project &backend, BackendDoc doc, const Version &versi
     if (const auto problem = docProblem(doc, text))
         throw std::runtime_error("The " + docName(doc) + " could not be used. " + *problem);
     backend.requireFolder();
+    const bool existed = hasDoc(backend, doc);
     writeTextFile(docPath(backend, doc), normalized(text) + "\n");
     writeTextFile(snapshotPath(backend, doc, version), normalized(text) + "\n");
     const fs::path agents = agentsFile(backend.root());
@@ -141,9 +142,8 @@ std::string saveDoc(const Project &backend, BackendDoc doc, const Version &versi
         writeTextFile(agents, after);
     if (!commit)
         return {};
-    const std::string message = doc == BackendDoc::Schema
-                                    ? "Update the database schema for " + version.toString()
-                                    : "Update the OpenAPI document for " + version.toString();
+    const std::string what = doc == BackendDoc::Schema ? "the database schema" : "the OpenAPI document";
+    const std::string message = (existed ? "Update " : "Add ") + what + " for " + version.toString();
     const fs::path snapshot = fs::relative(snapshotPath(backend, doc, version), backend.root());
     return Git(backend.root()).commitFiles({docFileName(doc), snapshot.generic_string(), "AGENTS.md"}, message, stop);
 }

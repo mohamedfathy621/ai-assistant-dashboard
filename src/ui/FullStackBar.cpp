@@ -1,11 +1,13 @@
 #include "ui/FullStackBar.h"
 
+#include "core/BackendDocs.h"
 #include "core/Frontend.h"
 #include "core/Git.h"
 #include "core/SummaryWriter.h"
 #include "core/TextFile.h"
 #include "ui/AgentBar.h"
 #include "ui/AgentSteps.h"
+#include "ui/BackendViews.h"
 #include "ui/FrontendActions.h"
 #include "ui/WorkDialog.h"
 
@@ -132,7 +134,9 @@ const wxColour &FrontendColour()
     return colour;
 }
 
-wxBitmapBundle FrontendDot(const wxWindow *window)
+namespace {
+
+wxBitmapBundle Dot(const wxWindow *window, const wxColour &colour)
 {
     const int size = window->FromDIP(10);
     wxBitmap bitmap(size, size, 32);
@@ -142,7 +146,7 @@ wxBitmapBundle FrontendDot(const wxWindow *window)
         dc.SetBackground(*wxTRANSPARENT_BRUSH);
         dc.Clear();
         dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(FrontendColour()));
+        dc.SetBrush(wxBrush(colour));
         dc.DrawEllipse(0, 0, size, size);
     }
     // Clear() does not make the corners transparent: draw them clear by hand.
@@ -155,11 +159,47 @@ wxBitmapBundle FrontendDot(const wxWindow *window)
             const double dx = x + 0.5 - radius, dy = y + 0.5 - radius;
             const double inside = radius - std::sqrt(dx * dx + dy * dy);
             const double alpha = std::clamp(inside + 0.5, 0.0, 1.0);
-            image.SetRGB(x, y, FrontendColour().Red(), FrontendColour().Green(), FrontendColour().Blue());
+            image.SetRGB(x, y, colour.Red(), colour.Green(), colour.Blue());
             image.SetAlpha(x, y, static_cast<unsigned char>(alpha * 255));
         }
     }
     return wxBitmapBundle::FromBitmap(wxBitmap(image));
+}
+
+// A tag in the bar's colours that stands out, so that the part is noticed at once.
+wxPanel *Tag(wxWindow *parent, const wxString &text, const char *name, const wxColour &colour, const wxString &tip)
+{
+    auto *tag = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, name);
+    tag->SetBackgroundColour(colour);
+    auto *label = new wxStaticText(tag, wxID_ANY, text, wxDefaultPosition, wxDefaultSize, 0,
+                                   wxString(name) + "-text");
+    label->SetForegroundColour(*wxBLACK);
+    label->SetBackgroundColour(colour);
+    label->SetFont(label->GetFont().Bold());
+    auto *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(label, wxSizerFlags().Border(wxLEFT | wxRIGHT, parent->FromDIP(8)).Border(wxTOP | wxBOTTOM, parent->FromDIP(3)));
+    tag->SetSizer(sizer);
+    tag->SetToolTip(tip);
+    return tag;
+}
+
+} // namespace
+
+wxBitmapBundle FrontendDot(const wxWindow *window)
+{
+    return Dot(window, FrontendColour());
+}
+
+const wxColour &BackendColour()
+{
+    // Sky blue: as bright as the frontend's amber, and as plainly different.
+    static const wxColour colour(0x38, 0xBD, 0xF8);
+    return colour;
+}
+
+wxBitmapBundle BackendDot(const wxWindow *window)
+{
+    return Dot(window, BackendColour());
 }
 
 FullStackBar *FullStackBar::Create(wxWindow *parent, const core::Project &project, AgentBar &agentBar,
@@ -183,19 +223,11 @@ FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, Agent
     m_status = new wxStaticText(this, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END,
                                 "full-stack-status");
     auto *sizer = new wxBoxSizer(wxHORIZONTAL);
-    if (IsFrontend()) {
-        // A tag that stands out, so that a frontend is noticed at once.
-        auto *tag = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0, "frontend-tag");
-        tag->SetBackgroundColour(FrontendColour());
-        auto *text = new wxStaticText(tag, wxID_ANY, "FRONTEND", wxDefaultPosition, wxDefaultSize, 0,
-                                      "frontend-tag-text");
-        text->SetForegroundColour(*wxBLACK);
-        text->SetBackgroundColour(FrontendColour());
-        text->SetFont(text->GetFont().Bold());
-        auto *tagSizer = new wxBoxSizer(wxHORIZONTAL);
-        tagSizer->Add(text, wxSizerFlags().Border(wxLEFT | wxRIGHT, FromDIP(8)).Border(wxTOP | wxBOTTOM, FromDIP(3)));
-        tag->SetSizer(tagSizer);
-        tag->SetToolTip("This project is the frontend of a full stack project.");
+    if (IsFrontend() || IsBackend()) {
+        auto *tag = IsFrontend() ? Tag(this, "FRONTEND", "frontend-tag", FrontendColour(),
+                                       "This project is the frontend of a full stack project.")
+                                 : Tag(this, "BACKEND", "backend-tag", BackendColour(),
+                                       "This project is the backend of a full stack project.");
         sizer->Add(tag, wxSizerFlags().CenterVertical().Border(wxLEFT, FromDIP(8)));
     }
     sizer->Add(m_status, wxSizerFlags(1).CenterVertical().Border(wxLEFT | wxRIGHT, FromDIP(10)));
@@ -213,6 +245,15 @@ FullStackBar::FullStackBar(wxWindow *parent, const core::Project &project, Agent
         button("Build from Backend...", "build-from-backend", [this] { BuildFromBackend(); })
             ->SetToolTip("Let the agent build the frontend for the backend's done versions, in one go.");
     }
+    if (IsBackend()) {
+        button("Schema...", "show-schema", [this] { ShowSchema(); })
+            ->SetToolTip("The database schema of each version, which the agent can read from the code.");
+        button("API Docs...", "show-api-docs", [this] { ShowApiDocs(); })
+            ->SetToolTip("The OpenAPI document of each version, which the agent can write from the code.");
+    }
+    button("Diagrams...", "show-diagrams", [this] { ShowDiagrams(); })
+        ->SetToolTip("Save the ERD of the backend's schema, or the architecture of the whole project, as Mermaid or "
+                     "a PNG image.");
     if (m_part) {
         auto *update = button("Update Summary...", "update-summary", [this] { EditSummary(false); });
         update->SetToolTip("Write what the " + GetOtherPartName() + " needs to know about the " + GetPartName() +
@@ -246,6 +287,43 @@ FullStackBar::~FullStackBar()
 bool FullStackBar::IsFrontend() const
 {
     return m_part && m_part->part == core::Part::Frontend;
+}
+
+bool FullStackBar::IsBackend() const
+{
+    return m_part && m_part->part == core::Part::Backend;
+}
+
+bool FullStackBar::ShowSchema()
+{
+    if (!IsBackend())
+        return false;
+    const core::Version current = m_version ? m_version() : core::currentVersion(m_project);
+    const bool changed = ::ShowSchema(wxGetTopLevelParent(this), m_agentBar, m_project, current);
+    Reload();
+    if (changed && m_onChanged)
+        m_onChanged();
+    return changed;
+}
+
+bool FullStackBar::ShowApiDocs()
+{
+    if (!IsBackend())
+        return false;
+    const core::Version current = m_version ? m_version() : core::currentVersion(m_project);
+    const bool changed = ::ShowApiDocs(wxGetTopLevelParent(this), m_agentBar, m_project, current);
+    Reload();
+    if (changed && m_onChanged)
+        m_onChanged();
+    return changed;
+}
+
+bool FullStackBar::ShowDiagrams()
+{
+    const bool changed = ::ShowDiagrams(wxGetTopLevelParent(this), m_agentBar, m_project);
+    if (changed && m_onChanged)
+        m_onChanged();
+    return changed;
 }
 
 bool FullStackBar::UseTemplate(const wxString &source)
@@ -348,6 +426,15 @@ void FullStackBar::Reload()
                 list += (list.empty() ? "" : ", ") + Utf8(version.toString());
             m_more += " Built from the backend: " + list + ".";
         }
+    }
+    if (IsBackend()) {
+        // In which version the schema and the API docs were last updated.
+        const auto schema = core::snapshotVersions(m_project, core::BackendDoc::Schema);
+        m_more += schema.empty() ? wxString(" No schema yet.")
+                                 : " Schema updated in " + Utf8(schema.back().toString()) + ".";
+        const auto api = core::snapshotVersions(m_project, core::BackendDoc::OpenApi);
+        m_more += api.empty() ? wxString(" OpenAPI not started.")
+                              : " OpenAPI updated in " + Utf8(api.back().toString()) + ".";
     }
     m_status->SetLabel(m_text + (written && update ? "." : "") + m_more);
     m_status->SetToolTip(m_status->GetLabel() + (tip.empty() ? wxString() : "\n" + tip));

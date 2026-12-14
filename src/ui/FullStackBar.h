@@ -26,11 +26,15 @@ inline constexpr int kDraftSummaryId = wxID_HIGHEST + 1;
 // What marks a frontend: its tag in the bar, and a dot on its tab.
 const wxColour &FrontendColour();
 wxBitmapBundle FrontendDot(const wxWindow *window);
+// The same for a backend, in a colour of its own.
+const wxColour &BackendColour();
+wxBitmapBundle BackendDot(const wxWindow *window);
 
 // A bar at the top of a full stack project's tabs. On a part: how old its
 // summary for the other part is, a way to update it, and a way to open the
 // other part; a frontend also has its tag, its template and Build from
-// Backend. On the root: ways to open the parts.
+// Backend; a backend has its tag, its schema and its API docs. Every bar has
+// Diagrams. On the root: ways to open the parts.
 class FullStackBar : public wxPanel
 {
 public:
@@ -55,6 +59,15 @@ public:
     bool UseTemplate(const wxString &source = {});
     bool BuildFromBackend();
     bool IsFrontend() const;
+    bool IsBackend() const;
+    // On a backend: shows its schema or its OpenAPI document, which the agent
+    // can update for the current version. Return true if files changed.
+    bool ShowSchema();
+    bool ShowApiDocs();
+    // Saves an ERD or the architecture diagram.
+    bool ShowDiagrams();
+    // The version the project works on now; the latest saved one if not set.
+    void SetVersionSource(std::function<core::Version()> source) { m_version = std::move(source); }
     // Called after the project's files were changed from the bar.
     void SetOnChanged(std::function<void()> onChanged) { m_onChanged = std::move(onChanged); }
     // "frontend" or "backend", or empty on the root.
@@ -70,6 +83,7 @@ private:
     AgentBar &m_agentBar;
     OpenFolder m_openFolder;
     std::function<void()> m_onChanged;
+    std::function<core::Version()> m_version;
     std::optional<core::FullStack> m_stack; // on the root
     std::optional<core::PartOf> m_part;     // on a part
     wxStaticText *m_status = nullptr;
@@ -82,7 +96,7 @@ private:
     std::vector<OpenButton> m_opens;
     wxString m_text;     // the status without the commits since
     wxString m_commits;  // ", 3 commits since", once counted
-    wxString m_more;     // after them: a frontend's template and builds
+    wxString m_more;     // after them: a frontend's template and builds, a backend's docs
     bool m_counting = false;
     int m_generation = 0; // of the latest count; earlier ones are ignored
     std::jthread m_counter; // counts the commits; stopped and joined before the bar goes
