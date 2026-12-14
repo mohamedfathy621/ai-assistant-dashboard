@@ -1,7 +1,7 @@
 # AI Assistant Dashboard
 
 A Windows desktop app for giving instructions to AI agents across several projects.
-The roadmap is in [archticure.md](archticure.md).
+The roadmap is in [ROADMAP.md](ROADMAP.md).
 
 ## Features
 
