@@ -165,7 +165,36 @@ details:
 - the build is one shot: for each version, oldest first, the agent writes the frontend benchmarks, a plan, and implements it, with no review in between; it stops only on a failure
 
 V-1.3.0
-10- should contain specific back end options
+10- should contain specific back end options and displayes
+
+11- back end projects should have tags just like front end projects
+
+12- the app should have an option to display the project data base schema
+
+13- each version should have a saved snapshot for the last update it had on it's data base schema
+
+14- the user should have the option to initialize openAPI docuemnation
+
+15- from the point on openAPI documentation is started each verison should have a snapshot of it's own openAPI documentation saved from the last update it had
+
+16- the app should have an option to generate ERD diagrams in different formats for now , mermaid.md files or png
+
+17- the app should an option to generate an archticure diagram of the project in different formats for now , mermaid.md files or png
+
+details:
+
+- only backends of full stack projects made by the app get these options, as with the frontend in V-1.2.0
+- the backend tab shows a BACKEND badge and a dot in a colour that stands out in both themes and differs from the frontend's amber
+- the backend bar has Schema..., API Docs... and Diagrams..., and says in which version the schema and the API docs were last updated
+- the schema is kept by agents in db-schema.json at the backend's root: tables, columns, types, keys and the references between tables. Update Schema lets the agent read the code and write it; agents that implement a plan update it whenever they change the schema
+- after every update, the app saves the file as the current version's snapshot in .ai-dashboard/schema/V-x.json; a version marked done keeps its snapshot, and the next version starts its own
+- the schema viewer shows any version's snapshot, and what changed since the version before
+- Initialize OpenAPI lets the agent write openapi.json (OpenAPI 3.1) at the backend's root from the code; the app checks it, adds the rule to keep it up to date to AGENTS.md, and commits it. From then on it is kept and snapshotted per version like the schema, in .ai-dashboard/openapi/V-x.json
+- the API docs viewer lists each version's endpoints and what changed since the version before; Build from Backend gives the frontend agent the backend's OpenAPI for the version it builds
+- the ERD is made by the app from a schema snapshot, with no agent; the architecture diagram covers the whole full stack project and is available from the root and both parts: the agent describes its components and connections, and the app draws it
+- diagrams are saved as Mermaid .md files or PNG images, drawn by the app itself, with a preview, where the user chooses
+
+---
 
 flow - will take instructions text or an instruction file and has two options
 A- either generate bench marks by it self
