@@ -98,10 +98,12 @@ void DrawBox(wxGraphicsContext &gc, const core::DrawnBox &box)
     if (box.style == Style::Database || box.style == Style::Cache || box.style == Style::Storage) {
         // A cylinder.
         const double rim = 8;
+        const double bottom = box.y + box.height - rim;
+        const double bulge = rim * 4 / 3; // a Bezier curve this deep makes half an ellipse
         wxGraphicsPath body = gc.CreatePath();
         body.MoveToPoint(box.x, box.y + rim);
-        body.AddLineToPoint(box.x, box.y + box.height - rim);
-        body.AddArc(box.x + box.width / 2, box.y + box.height - rim, box.width / 2, M_PI, 0, false);
+        body.AddLineToPoint(box.x, bottom);
+        body.AddCurveToPoint(box.x, bottom + bulge, box.x + box.width, bottom + bulge, box.x + box.width, bottom);
         body.AddLineToPoint(box.x + box.width, box.y + rim);
         gc.DrawPath(body);
         gc.DrawEllipse(box.x, box.y, box.width, 2 * rim);

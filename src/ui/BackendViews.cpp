@@ -646,6 +646,9 @@ public:
         sizer->Add(m_preview, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(8)));
         sizer->Add(m_mermaid, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxTOP, FromDIP(8)));
         sizer->Add(buttons, wxSizerFlags().Expand().Border(wxALL, FromDIP(14)));
+        // Only one of the previews shows at a time, so only one is sized for.
+        m_mermaid->Show(choice.format == 0);
+        m_preview->Show(choice.format != 0);
         SetSizerAndFit(sizer);
         CentreOnParent();
         for (wxWindow *control : {static_cast<wxWindow *>(m_kind), static_cast<wxWindow *>(m_format)})

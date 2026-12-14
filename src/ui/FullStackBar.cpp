@@ -177,7 +177,10 @@ wxPanel *Tag(wxWindow *parent, const wxString &text, const char *name, const wxC
     label->SetBackgroundColour(colour);
     label->SetFont(label->GetFont().Bold());
     auto *sizer = new wxBoxSizer(wxHORIZONTAL);
-    sizer->Add(label, wxSizerFlags().Border(wxLEFT | wxRIGHT, parent->FromDIP(8)).Border(wxTOP | wxBOTTOM, parent->FromDIP(3)));
+    // A second Border() would replace the first: the sides are spacers.
+    sizer->AddSpacer(parent->FromDIP(8));
+    sizer->Add(label, wxSizerFlags().Border(wxTOP | wxBOTTOM, parent->FromDIP(3)));
+    sizer->AddSpacer(parent->FromDIP(8));
     tag->SetSizer(sizer);
     tag->SetToolTip(tip);
     return tag;

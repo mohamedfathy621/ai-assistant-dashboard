@@ -549,7 +549,7 @@ Drawing erdDrawing(const DbSchema &schema, const std::string &title, const Measu
                 const double from = parent.x + parent.width;
                 const double middle = from + kColumnGap / 2;
                 line.points = {{from, parentY}, {middle, parentY}, {middle, childY}, {child.x, childY}};
-                line.labelAt = {(middle + child.x) / 2, childY};
+                line.labelAt = {middle, (parentY + childY) / 2};
             } else {
                 // In the same column, or itself: a loop on the right.
                 const double right = std::max(parent.x + parent.width, child.x + child.width);
