@@ -318,6 +318,33 @@ std::string summaryOf(const std::string &agents)
     return summary == kNotWritten ? std::string() : summary;
 }
 
+std::string withAgentsRule(const std::string &agents, const std::string &rule)
+{
+    if (agents.find(rule) != std::string::npos)
+        return agents;
+    std::string result = agents;
+    // The rules section's heading line, and where the next section starts.
+    std::size_t start = std::string::npos;
+    for (std::size_t at = 0; at < result.size();) {
+        const std::size_t end = std::min(result.find('\n', at), result.size());
+        if (trimmed(result.substr(at, end - at)) == "## Rules for agents") {
+            start = end;
+            break;
+        }
+        at = end + 1;
+    }
+    if (start == std::string::npos)
+        return trimmed(result) + "\n\n## Rules for agents\n\n" + rule + "\n";
+    std::size_t end = result.find("\n## ", start);
+    end = end == std::string::npos ? result.size() : end + 1;
+    while (end > start && (result[end - 1] == '\n' || result[end - 1] == ' '))
+        --end;
+    result.insert(end, "\n" + rule);
+    if (result.back() != '\n')
+        result += "\n";
+    return result;
+}
+
 std::string withSummary(const std::string &agents, const std::string &summary)
 {
     const std::string body = trimmed(summary).empty() ? kNotWritten : trimmed(summary);

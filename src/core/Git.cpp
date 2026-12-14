@@ -160,6 +160,24 @@ std::string Git::commitAll(const std::string &message, std::stop_token stop) con
     return head(stop);
 }
 
+std::string Git::commitFiles(const std::vector<std::string> &files, const std::string &message,
+                             std::stop_token stop) const
+{
+    std::vector<std::wstring> paths;
+    for (const std::string &file : files)
+        paths.push_back(wide(file));
+    const auto with = [&](std::vector<std::wstring> arguments) {
+        arguments.push_back(L"--");
+        arguments.insert(arguments.end(), paths.begin(), paths.end());
+        return arguments;
+    };
+    run(with({L"add", L"--all"}), stop);
+    if (run(with({L"diff", L"--cached", L"--quiet"}), stop, false).exitCode == 0)
+        return {};
+    run(with({L"commit", L"--quiet", L"--file=-"}), stop, true, message);
+    return head(stop);
+}
+
 Git::TagResult Git::tag(const std::string &name, std::stop_token stop) const
 {
     const std::string latest = head(stop);

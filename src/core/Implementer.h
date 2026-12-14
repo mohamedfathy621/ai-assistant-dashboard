@@ -74,6 +74,7 @@ public:
 private:
     ImplementStep implement(const Benchmark &benchmark, const std::vector<Benchmark> &met, bool first,
                             std::stop_token stop);
+    void snapshotDocs() const;
 
     Agent &m_agent;
     Project m_project;

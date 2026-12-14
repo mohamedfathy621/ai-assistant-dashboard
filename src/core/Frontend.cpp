@@ -251,18 +251,7 @@ std::string withTemplateNotes(const std::string &agents, const std::string &note
         result = trimmed(result) + "\n\n## Template\n" + body;
     }
 
-    // The rule, at the end of the rules.
-    if (result.find(kRule) == std::string::npos) {
-        if (const auto rules = sectionSpan(result, "## Rules for agents")) {
-            std::size_t end = rules->second;
-            while (end > rules->first && (result[end - 1] == '\n' || result[end - 1] == ' '))
-                --end;
-            result.insert(end, std::string("\n") + kRule);
-        } else {
-            result = trimmed(result) + "\n\n## Rules for agents\n\n" + kRule + "\n";
-        }
-    }
-    return result;
+    return withAgentsRule(result, kRule);
 }
 
 void saveTemplateNotes(const Project &frontend, const std::string &notes)

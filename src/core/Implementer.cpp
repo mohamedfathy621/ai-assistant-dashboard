@@ -1,5 +1,6 @@
 #include "core/Implementer.h"
 
+#include "core/BackendDocs.h"
 #include "core/FullStack.h"
 #include "core/Git.h"
 #include "core/Process.h"
@@ -214,6 +215,8 @@ ImplementStep Implementer::implement(const Benchmark &benchmark, const std::vect
     std::string prompt;
     if (first) {
         prompt = kTask;
+        if (const std::string rules = docRules(m_project); !rules.empty())
+            prompt += "- This is the backend of a full stack project:\n" + rules;
         if (!met.empty()) {
             prompt += "\nBenchmarks of the plan that are already met:\n";
             for (const Benchmark &done : met)
@@ -268,6 +271,7 @@ ImplementStep Implementer::implement(const Benchmark &benchmark, const std::vect
     }
     putBack();
     step.summary = reply.summary;
+    snapshotDocs();
 
     if (!tests.tests.empty()) {
         try {
@@ -356,6 +360,31 @@ ImplementStep Implementer::implement(const Benchmark &benchmark, const std::vect
         }
     }
     return step;
+}
+
+// A backend's schema and OpenAPI document, as the agent left them, become the
+// version's snapshots, so that the benchmark's commit holds them.
+void Implementer::snapshotDocs() const
+{
+    if (docRules(m_project).empty())
+        return;
+    AgentLog *log = m_agent.log();
+    for (const BackendDoc doc : {BackendDoc::Schema, BackendDoc::OpenApi}) {
+        try {
+            const SnapshotResult result = takeSnapshot(m_project, doc, m_plan.version);
+            if (!log)
+                continue;
+            if (result.outcome == SnapshotResult::Outcome::Saved)
+                log->write(LogKind::Info, docFileName(doc) + " changed: saved as " + m_plan.version.toString() +
+                                              "'s snapshot.");
+            else if (result.outcome == SnapshotResult::Outcome::Invalid)
+                log->write(LogKind::Error, docFileName(doc) + " could not be used, so " + m_plan.version.toString() +
+                                               "'s snapshot was not updated. " + result.problem);
+        } catch (const std::exception &error) {
+            if (log)
+                log->write(LogKind::Error, error.what());
+        }
+    }
 }
 
 std::string describe(const ImplementStep &step)

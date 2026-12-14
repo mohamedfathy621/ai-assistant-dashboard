@@ -73,6 +73,10 @@ std::string summaryOf(const std::string &agents);
 // The file with its summary replaced, or added at the end if it has none.
 std::string withSummary(const std::string &agents, const std::string &summary);
 
+// The file with the rule added as the last line of "## Rules for agents",
+// which is made if it is missing. Unchanged if the rule is there already.
+std::string withAgentsRule(const std::string &agents, const std::string &rule);
+
 // When the summary in a part's AGENTS.md was last written by the app, and the
 // latest commit then, if any.
 struct SummaryUpdate {

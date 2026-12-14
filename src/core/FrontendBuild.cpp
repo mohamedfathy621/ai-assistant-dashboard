@@ -1,8 +1,10 @@
 #include "core/FrontendBuild.h"
 
+#include "core/BackendDocs.h"
 #include "core/Frontend.h"
 #include "core/FullStack.h"
 #include "core/Git.h"
+#include "core/OpenApi.h"
 #include "core/PlanGenerator.h"
 #include "core/Plans.h"
 #include "core/Process.h"
@@ -21,6 +23,30 @@ const char *const kSchema = R"({
 "properties":{"uiBenchmarks":{"type":"array","items":{
 "type":"object","additionalProperties":false,"required":["title","metrics"],
 "properties":{"title":{"type":"string"},"metrics":{"type":"array","items":{"type":"string"}}}}}}})";
+
+// The backend's OpenAPI document as it was in the version: its snapshot, or
+// the latest before it. Empty if there is none.
+std::string apiOf(const Project &backend, const Version &version)
+{
+    if (auto text = readSnapshot(backend, BackendDoc::OpenApi, version))
+        return *text;
+    if (const auto previous = previousSnapshot(backend, BackendDoc::OpenApi, version))
+        return readSnapshot(backend, BackendDoc::OpenApi, *previous).value_or("");
+    return {};
+}
+
+// "GET /api/books: List the books", one per line.
+std::string endpointList(const std::string &api)
+{
+    std::string list;
+    try {
+        for (const Endpoint &endpoint : parseOpenApi(api).endpoints)
+            list += "- " + endpoint.method + " " + endpoint.path +
+                    (endpoint.summary.empty() ? "" : ": " + endpoint.summary) + "\n";
+    } catch (const OpenApiError &) {
+    }
+    return list;
+}
 
 std::string trimmed(const std::string &text)
 {
@@ -173,6 +199,8 @@ VersionBuild FrontendBuilder::build(const BackendVersion &backend, std::stop_tok
                            "AGENTS.md, not by calling the backend.\n";
             if (const std::string own = trimmed(backend.instructions); !own.empty())
                 instructions += "\nThe backend's instructions for " + name + ":\n\n" + own + "\n";
+            if (const std::string list = endpointList(apiOf(m_backend, backend.version)); !list.empty())
+                instructions += "\nThe backend's endpoints, from its OpenAPI document:\n\n" + list;
             m_frontend.saveInstructions(backend.version, instructions);
         }
 
@@ -247,7 +275,7 @@ std::vector<Benchmark> FrontendBuilder::writeBenchmarks(const BackendVersion &ba
         "- A benchmark is one screen or piece of the interface, with a short title.\n"
         "- Give each one to three success metrics that an agent can check by running commands in the frontend's "
         "folder, such as the frontend's tests, with no browser, no person and no backend running: where the backend "
-        "is needed, against a stand-in that answers as its API does in its AGENTS.md.\n"
+        "is needed, against a stand-in that answers as its API does in its OpenAPI document or AGENTS.md.\n"
         "- Cover every feature of the backend's benchmarks below that a user sees or uses. Leave out what is only "
         "inside the backend.\n"
         "- Build on what the frontend already has, following its AGENTS.md: if it started from a template, use "
@@ -258,6 +286,9 @@ std::vector<Benchmark> FrontendBuilder::writeBenchmarks(const BackendVersion &ba
     prompt += "The backend's benchmarks for " + name + ":\n" + listOf(backend.benchmarks) + "\n";
     if (const std::string own = trimmed(backend.instructions); !own.empty())
         prompt += "\n<backend-instructions>\n" + own + "\n</backend-instructions>\n";
+    if (const std::string api = trimmed(apiOf(m_backend, backend.version)); !api.empty())
+        prompt += "\nThe backend's OpenAPI document as of " + name + ":\n<backend-openapi>\n" + api +
+                  "\n</backend-openapi>\n";
     prompt += "\nThe frontend's benchmarks for " + name + " so far:\n" + listOf(existing) + "\n";
     prompt += "\nReply with uiBenchmarks: the new benchmarks.\n";
 

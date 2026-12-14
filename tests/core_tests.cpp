@@ -1,6 +1,8 @@
 #include "check.h"
 #include "core/AgentLog.h"
 #include "core/Benchmarks.h"
+#include "core/OpenApi.h"
+#include "core/Schema.h"
 #include "core/Plans.h"
 #include "core/Project.h"
 #include "core/Session.h"
@@ -544,6 +546,97 @@ void testAgentLog()
     CHECK(log.entries().back().text == std::to_string(core::AgentLog::kMaxEntries));
 }
 
+void testSchema()
+{
+    using Kind = core::SchemaChange::Kind;
+    const std::string text = R"({"database":"SQLite","tables":[
+        {"name":"authors","columns":[{"name":"id","type":"INTEGER","primaryKey":true}]},
+        {"name":"books","columns":[{"name":"id","type":"INTEGER","primaryKey":true,"nullable":false},
+            {"name":"title","type":"TEXT","nullable":false,"unique":true,"default":""},
+            {"name":"price","type":"INTEGER","default":0},
+            {"name":"author_id","type":"INTEGER","references":{"table":"authors","column":"id"}},
+            {"name":"shelf","references":{"table":"shelves","column":"id"}}]}]})";
+    const core::DbSchema schema = core::parseSchema(text);
+    CHECK(schema.database == "SQLite" && schema.tables.size() == 2 && schema.tables.at(1).columns.size() == 5);
+    const core::Column &id = schema.tables.at(0).columns.at(0);
+    CHECK(id.primaryKey && !id.nullable && id.type == "INTEGER"); // a primary key is not null by default
+    const auto &books = schema.tables.at(1).columns;
+    CHECK(books.at(1).unique && !books.at(1).nullable && books.at(2).defaultValue == "0" && books.at(2).nullable);
+    CHECK(books.at(3).references == (core::ColumnRef{"authors", "id"}));
+    CHECK(core::describe(books.at(3)) == "INTEGER, references authors.id");
+    CHECK(core::describe(books.at(0)) == "INTEGER, primary key, not null");
+    // Written and read again, unchanged, with its keys in order.
+    const std::string written = core::schemaText(schema);
+    CHECK(core::parseSchema(written) == schema);
+    CHECK(written.find("\"database\"") < written.find("\"tables\"") && written.find("\"name\"") < written.find("\"type\""));
+    CHECK((core::schemaProblems(schema) ==
+           std::vector<std::string>{"Column books.shelf references the table shelves, which is not in the schema."}));
+
+    for (const char *bad : {"", "[]", R"({"tables":3})", R"({"tables":[{"columns":[]}]})",
+                            R"({"tables":[{"name":"a"},{"name":"a"}]})",
+                            R"({"tables":[{"name":"a","columns":[{"name":"x"},{"name":"x"}]}]})",
+                            R"({"tables":[{"name":"a","columns":[{"name":"x","nullable":"no"}]}]})",
+                            R"({"tables":[{"name":"a","columns":[{"name":"x","references":{"column":"y"}}]}]})"})
+        CHECK(throws([&] { core::parseSchema(bad); }));
+    CHECK(core::parseSchema(R"({"tables":[]})").tables.empty());
+
+    // What changed.
+    core::DbSchema after = schema;
+    after.tables.erase(after.tables.begin());                     // authors removed
+    after.tables.push_back({"orders", {{"id", "INTEGER", true}}}); // orders added
+    auto &columns = after.tables.at(0).columns;
+    columns.at(2).type = "REAL";
+    columns.at(2).defaultValue.clear();
+    columns.at(1).unique = false;
+    columns.erase(columns.begin() + 3); // author_id
+    columns.push_back({"isbn", "TEXT"});
+    const auto changes = core::schemaChanges(schema, after);
+    CHECK(changes.size() == 6);
+    CHECK(changes.at(0) == (core::SchemaChange{Kind::TableRemoved, "authors"}));
+    CHECK(changes.at(1) == (core::SchemaChange{Kind::ColumnRemoved, "books", "author_id"}));
+    CHECK(core::describe(changes.at(2)) == "Column books.title: no longer unique");
+    CHECK(core::describe(changes.at(3)) == "Column books.price: type INTEGER to REAL, default 0 to none");
+    CHECK(core::describe(changes.at(4)) == "Column books.isbn added");
+    CHECK(core::describe(changes.at(5)) == "Table orders added");
+    CHECK(core::schemaChanges(schema, schema).empty());
+}
+
+void testOpenApi()
+{
+    using Kind = core::EndpointChange::Kind;
+    const std::string text = R"({"openapi":"3.1.0","info":{"title":"Shop","version":"1.0.0"},"paths":{
+        "/books":{"get":{"summary":"List the books"},"post":{"description":"Add a book\nwith its price"},
+                  "parameters":[]},
+        "/books/{id}":{"delete":{"operationId":"remove"}}}})";
+    const core::OpenApiDoc doc = core::parseOpenApi(text);
+    CHECK(doc.openapi == "3.1.0" && doc.title == "Shop" && doc.version == "1.0.0");
+    CHECK(doc.endpoints.size() == 3);
+    CHECK(doc.endpoints.at(0).method == "GET" && doc.endpoints.at(0).path == "/books" &&
+          doc.endpoints.at(0).summary == "List the books");
+    CHECK(doc.endpoints.at(1).method == "POST" && doc.endpoints.at(1).summary == "Add a book");
+    CHECK(doc.endpoints.at(2).method == "DELETE" && doc.endpoints.at(2).path == "/books/{id}");
+    // Formatted with the keys in their order.
+    const std::string formatted = core::formattedJson(text);
+    CHECK(formatted.find("\"openapi\"") < formatted.find("\"info\"") && formatted.find("\n  \"info\"") != std::string::npos);
+
+    for (const char *bad : {"", "{}", R"({"openapi":"2.0","info":{"title":"a","version":"1"},"paths":{}})",
+                            R"({"openapi":"3.0.3","paths":{}})", R"({"openapi":"3.0.3","info":{"title":"a"},"paths":{}})",
+                            R"({"openapi":"3.0.3","info":{"title":"a","version":"1"}})",
+                            R"({"openapi":"3.0.3","info":{"title":"a","version":"1"},"paths":{"books":{}}})",
+                            R"({"openapi":"3.0.3","info":{"title":"a","version":"1"},"paths":{"/b":{"get":1}}})"})
+        CHECK(throws([&] { core::parseOpenApi(bad); }));
+    CHECK(core::parseOpenApi(R"({"openapi":"3.1.0","info":{"title":"a","version":"1"},"webhooks":{}})").endpoints.empty());
+
+    const core::OpenApiDoc after = core::parseOpenApi(R"({"openapi":"3.1.0","info":{"title":"Shop","version":"1.1.0"},
+        "paths":{"/books":{"get":{"summary":"List the books"},"post":{"summary":"Add a book"}},
+                 "/orders":{"post":{"summary":"Order"}}}})");
+    const auto changes = core::endpointChanges(doc, after);
+    CHECK(changes.size() == 3);
+    CHECK(changes.at(0) == (core::EndpointChange{Kind::Removed, "DELETE", "/books/{id}"}));
+    CHECK(core::describe(changes.at(1)) == "POST /books changed");
+    CHECK(core::describe(changes.at(2)) == "POST /orders added");
+}
+
 int main()
 {
     const fs::path dir = fs::temp_directory_path() / ("dashboard-core-" + std::to_string(GetCurrentProcessId()));
@@ -558,6 +651,8 @@ int main()
     testReplacingPlanBenchmarks();
     testSettings(dir);
     testAgentLog();
+    testSchema();
+    testOpenApi();
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;

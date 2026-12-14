@@ -1,5 +1,8 @@
 #include "check.h"
 #include "core/Antigravity.h"
+#include "core/BackendDocs.h"
+#include "core/OpenApi.h"
+#include "core/Schema.h"
 #include "core/BenchmarkGenerator.h"
 #include "core/ClaudeCode.h"
 #include "core/CommandLineAgent.h"
@@ -1312,6 +1315,155 @@ void testFrontendBuild(const fs::path &dir)
     }));
 }
 
+void testBackendDocs(const fs::path &dir)
+{
+    using Outcome = core::SnapshotResult::Outcome;
+    using core::BackendDoc;
+    if (core::Git::find().empty())
+        return;
+    const fs::path parent = dir / "docs-stack";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const core::Project front(root / "shop-frontend"), back(root / "shop-backend");
+    configureGit(back.root());
+    core::Git(back.root()).commitAll("Start", {});
+    CHECK(core::currentVersion(back) == (core::Version{0, 0, 1}));
+    {
+        core::BenchmarkFile file(back);
+        file.save({1, 0, 0}, {true, {{"Books API", {{"GET /api/books lists them", true}}, true, true, true}}});
+    }
+    core::Git(back.root()).commitAll("Benchmarks", {});
+    CHECK(core::currentVersion(back) == (core::Version{1, 0, 0}));
+    CHECK(!core::hasDoc(back, BackendDoc::Schema) && core::snapshotVersions(back, BackendDoc::Schema).empty());
+    // Agents in the backend keep the schema, and are told to start it.
+    CHECK(contains(core::docRules(back), "Keep db-schema.json up to date") &&
+          contains(core::docRules(back), "If there is none yet") && !contains(core::docRules(back), "openapi"));
+    CHECK(core::docRules(front).empty() && core::docRules(core::Project(root)).empty());
+
+    // The agent reads the schema.
+    ScriptedAgent agent;
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"database":" SQLite ","tables":[{"name":"books","columns":[)"
+                           R"({"name":"id","type":"INTEGER","primaryKey":true,"nullable":false,"unique":false,"default":"","referencesTable":"","referencesColumn":""},)"
+                           R"({"name":"","type":"X","primaryKey":false,"nullable":true,"unique":false,"default":"","referencesTable":"","referencesColumn":""},)"
+                           R"({"name":"author_id","type":"INTEGER","primaryKey":false,"nullable":true,"unique":false,"default":"","referencesTable":"authors","referencesColumn":"id"}]},)"
+                           R"({"name":" ","columns":[]}]})");
+    });
+    const core::DbSchema schema = core::SchemaReader(agent, back, "m").read(std::nullopt, {});
+    CHECK(schema.database == "SQLite" && schema.tables.size() == 1 && schema.tables.at(0).columns.size() == 2);
+    CHECK(schema.tables.at(0).columns.at(1).references == (core::ColumnRef{"authors", "id"}));
+    const core::AgentRequest &asked = agent.requests.at(0);
+    CHECK(asked.folder == back.root() && asked.allowReading && !asked.allowWorking && asked.model == "m");
+    CHECK(contains(asked.prompt, "<full-stack-project>") && !contains(asked.prompt, "<current-schema>"));
+    agent.work.push_back([](const core::AgentRequest &) { return std::string(R"({"tables":3})"); });
+    CHECK(contains(errorOf([&] { core::SchemaReader(agent, back).read(schema, {}); }), "could not be used"));
+    CHECK(contains(agent.requests.at(1).prompt, "<current-schema>") && contains(agent.requests.at(1).prompt, "author_id"));
+
+    // Saved: the file, V-1.0.0's snapshot and the rule, in a commit of their own.
+    core::writeTextFile(back.root() / "notes.txt", "mine");
+    const std::string commit =
+        core::saveDoc(back, BackendDoc::Schema, {1, 0, 0}, core::schemaText(schema), true, {});
+    CHECK(!commit.empty());
+    CHECK(core::parseSchema(core::readTextFile(core::docPath(back, BackendDoc::Schema))) == schema);
+    CHECK(core::readSnapshot(back, BackendDoc::Schema, {1, 0, 0}) == core::readTextFile(back.root() / "db-schema.json"));
+    CHECK(contains(core::readTextFile(core::agentsFile(back.root())), core::docRule(BackendDoc::Schema)));
+    CHECK((core::Git(back.root()).changes({}) == std::vector<std::string>{"?? notes.txt"}));
+    CHECK(!contains(core::docRules(back), "If there is none yet"));
+    CHECK(contains(errorOf([&] { core::saveDoc(back, BackendDoc::Schema, {1, 0, 0}, "{}", false, {}); }),
+                   "The schema could not be used."));
+
+    // Snapshots follow the file, per version.
+    CHECK(core::takeSnapshot(back, BackendDoc::Schema, {1, 0, 0}).outcome == Outcome::Unchanged);
+    CHECK(core::takeSnapshot(back, BackendDoc::OpenApi, {1, 0, 0}).outcome == Outcome::NoFile);
+    core::DbSchema next = schema;
+    next.tables.push_back({"authors", {{"id", "INTEGER", true, false}}});
+    core::writeTextFile(core::docPath(back, BackendDoc::Schema), core::schemaText(next));
+    CHECK(core::takeSnapshot(back, BackendDoc::Schema, {1, 1, 0}).outcome == Outcome::Saved);
+    CHECK((core::snapshotVersions(back, BackendDoc::Schema) == std::vector<core::Version>{{1, 0, 0}, {1, 1, 0}}));
+    CHECK(core::previousSnapshot(back, BackendDoc::Schema, {1, 1, 0}) == (core::Version{1, 0, 0}));
+    CHECK(!core::previousSnapshot(back, BackendDoc::Schema, {1, 0, 0}));
+    CHECK(core::parseSchema(*core::readSnapshot(back, BackendDoc::Schema, {1, 0, 0})) == schema); // kept
+    core::writeTextFile(core::docPath(back, BackendDoc::Schema), "{ not json");
+    const auto invalid = core::takeSnapshot(back, BackendDoc::Schema, {1, 1, 0});
+    CHECK(invalid.outcome == Outcome::Invalid && invalid.problem == "It is not valid JSON.");
+    CHECK(core::parseSchema(*core::readSnapshot(back, BackendDoc::Schema, {1, 1, 0})) == next);
+    core::writeTextFile(core::docPath(back, BackendDoc::Schema), core::schemaText(next));
+
+    // OpenAPI: written by the agent, from a fenced reply.
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"document":"```json\n{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Shop\",)"
+                           R"(\"version\":\"1.0.0\"},\"paths\":{\"/api/books\":{\"get\":{\"summary\":\"List the books\"}}}}\n```"})");
+    });
+    const std::string api = core::OpenApiWriter(agent, back).write("", {});
+    CHECK(core::parseOpenApi(api).endpoints.size() == 1 && api.starts_with("{\n  \"openapi\""));
+    CHECK(!contains(agent.requests.back().prompt, "<current-document>") && !agent.requests.back().allowWorking);
+    agent.work.push_back([](const core::AgentRequest &) { return std::string(R"({"document":"{\"openapi\":\"2.0\"}"})"); });
+    CHECK(contains(errorOf([&] { core::OpenApiWriter(agent, back).write(api, {}); }), "OpenAPI 3 version"));
+    CHECK(contains(agent.requests.back().prompt, "<current-document>\n{"));
+    core::saveDoc(back, BackendDoc::OpenApi, {1, 0, 0}, api, true, {});
+    CHECK(core::hasDoc(back, BackendDoc::OpenApi) && contains(core::docRules(back), "Keep openapi.json up to date"));
+    CHECK(contains(core::readTextFile(core::agentsFile(back.root())), core::docRule(BackendDoc::OpenApi)));
+    // The schema's change above is not part of that commit.
+    CHECK(contains(core::Git(back.root()).changes({}).at(0), "db-schema.json") ||
+          contains(core::Git(back.root()).changes({}).at(1), "db-schema.json"));
+    core::Git(back.root()).commitAll("Schema", {});
+
+    // An agent implementing a plan in the backend keeps them, and the app
+    // saves them as the version's snapshots, in the benchmark's commit.
+    back.setVersionControl(true);
+    {
+        core::BenchmarkFile file(back);
+        file.save({1, 2, 0}, {false, {{"Orders", {{"Takes orders"}}}}});
+    }
+    core::Plan plan{{1, 2, 0}, "", "Orders", true, {}, {}, 0, "# Orders", ""};
+    core::PlanStore(back).save(plan);
+    core::Git(back.root()).commitAll("Plan", {});
+    core::AgentLog log;
+    const auto loggedIn = [&](core::LogKind kind) {
+        std::string text;
+        for (const core::LogEntry &entry : log.entries())
+            if (entry.kind == kind)
+                text += entry.text + "\n";
+        return text;
+    };
+    agent.setLog(&log);
+    agent.work.push_back([&](const core::AgentRequest &) {
+        core::DbSchema withOrders = next;
+        withOrders.tables.push_back({"orders", {{"id", "INTEGER", true, false}}});
+        core::writeTextFile(back.root() / "db-schema.json", core::schemaText(withOrders));
+        core::writeTextFile(back.root() / "openapi.json", "broken");
+        return implemented(R"([{"metric":"Takes orders","met":true,"how":"x"}])");
+    });
+    const auto steps = core::Implementer(agent, back, plan, {"", "", true}).run({});
+    CHECK(steps.size() == 1 && steps.at(0).outcome == core::ImplementStep::Outcome::Implemented);
+    CHECK(contains(agent.requests.back().prompt, "Keep db-schema.json up to date") &&
+          contains(agent.requests.back().prompt, "Keep openapi.json up to date"));
+    CHECK(core::parseSchema(*core::readSnapshot(back, BackendDoc::Schema, {1, 2, 0})).tables.size() == 3);
+    CHECK(!core::readSnapshot(back, BackendDoc::OpenApi, {1, 2, 0}));
+    CHECK(contains(loggedIn(core::LogKind::Info), "db-schema.json changed: saved as V-1.2.0's snapshot."));
+    CHECK(contains(loggedIn(core::LogKind::Error), "openapi.json could not be used"));
+    CHECK(core::Git(back.root()).changes({}).empty());
+    agent.setLog(nullptr);
+
+    // The frontend build gives the agent the backend's OpenAPI as of the version.
+    agent.requests.clear();
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"uiBenchmarks":[{"title":"Book list","metrics":["Shows the books"]}]})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"questions":[],"title":"","plan":"# Books"})");
+    });
+    agent.work.push_back([](const core::AgentRequest &) {
+        return implemented(R"([{"metric":"Shows the books","met":true,"how":"x"}])");
+    });
+    front.setVersionControl(false);
+    core::FrontendBuilder(agent, front, back, {}).run({{1, 0, 0}}, {});
+    CHECK(contains(agent.requests.at(0).prompt, "<backend-openapi>") &&
+          contains(agent.requests.at(0).prompt, "List the books"));
+    CHECK(contains(front.loadInstructions({1, 0, 0}), "- GET /api/books: List the books"));
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -1386,6 +1538,7 @@ int wmain(int, wchar_t **argv)
     testFullStack(dir);
     testFrontendTemplate(dir);
     testFrontendBuild(dir);
+    testBackendDocs(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);

@@ -42,6 +42,11 @@ public:
     // Commits every change in the folder. Returns the new commit's id, or empty
     // if there was nothing to commit.
     std::string commitAll(const std::string &message, std::stop_token stop) const;
+    // Commits only these files, given relative to the folder, leaving other
+    // changes as they are. Returns the new commit's id, or empty if they had
+    // no changes.
+    std::string commitFiles(const std::vector<std::string> &files, const std::string &message,
+                            std::stop_token stop) const;
 
     enum class TagResult {
         Tagged,

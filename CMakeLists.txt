@@ -12,6 +12,7 @@ add_link_options(-static)
 add_library(dashboard_core STATIC
     src/core/AgentLog.cpp
     src/core/Antigravity.cpp
+    src/core/BackendDocs.cpp
     src/core/BenchmarkGenerator.cpp
     src/core/Benchmarks.cpp
     src/core/ClaudeCode.cpp
@@ -22,12 +23,14 @@ add_library(dashboard_core STATIC
     src/core/FullStack.cpp
     src/core/Git.cpp
     src/core/Implementer.cpp
+    src/core/OpenApi.cpp
     src/core/PlanGenerator.cpp
     src/core/Plans.cpp
     src/core/TestRunner.cpp
     src/core/TestWriter.cpp
     src/core/Process.cpp
     src/core/Project.cpp
+    src/core/Schema.cpp
     src/core/Session.cpp
     src/core/Settings.cpp
     src/core/SummaryWriter.cpp
