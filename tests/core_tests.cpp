@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/AgentLog.h"
 #include "core/Benchmarks.h"
+#include "core/Diagrams.h"
 #include "core/OpenApi.h"
 #include "core/Schema.h"
 #include "core/Plans.h"
@@ -637,6 +638,118 @@ void testOpenApi()
     CHECK(core::describe(changes.at(2)) == "POST /orders added");
 }
 
+bool overlaps(const core::DrawnBox &a, const core::DrawnBox &b)
+{
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+bool inside(const core::DrawnBox &box, double x, double y, double width, double height)
+{
+    return box.x >= x && box.y >= y && box.x + box.width <= x + width && box.y + box.height <= y + height;
+}
+
+// Every character 8 pixels wide, bold ones 9, and 16 high.
+core::Size measured(const std::string &text, bool bold)
+{
+    return {static_cast<double>(text.size()) * (bold ? 9 : 8), 16};
+}
+
+void testDiagrams()
+{
+    const core::DbSchema schema = core::parseSchema(R"j({"database":"SQLite","tables":[
+        {"name":"books","columns":[{"name":"id","type":"INTEGER","primaryKey":true},
+            {"name":"author_id","type":"INTEGER","nullable":false,"references":{"table":"authors","column":"id"}},
+            {"name":"isbn","type":"VARCHAR(13, 0)","unique":true}]},
+        {"name":"authors","columns":[{"name":"id","type":"INTEGER","primaryKey":true},
+            {"name":"mentor_id","type":"INTEGER","references":{"table":"authors","column":"id"}}]},
+        {"name":"order items","columns":[{"name":"book_id","type":"INTEGER","unique":true,
+            "references":{"table":"books","column":"id"}},{"name":"x","references":{"table":"gone","column":"id"}}]}]})j");
+    CHECK(core::erdMermaid(schema) == "erDiagram\n"
+                                      "    books {\n"
+                                      "        INTEGER id PK\n"
+                                      "        INTEGER author_id FK\n"
+                                      "        VARCHAR(13__0) isbn UK\n"
+                                      "    }\n"
+                                      "    authors {\n"
+                                      "        INTEGER id PK\n"
+                                      "        INTEGER mentor_id FK\n"
+                                      "    }\n"
+                                      "    order_items {\n"
+                                      "        INTEGER book_id FK, UK\n"
+                                      "        unknown x FK\n"
+                                      "    }\n"
+                                      "    authors ||--o{ books : \"author_id\"\n"
+                                      "    authors |o--o{ authors : \"mentor_id\"\n"
+                                      "    books |o--o| order_items : \"book_id\"\n");
+    CHECK(core::mermaidMarkdown("Shop ERD", "erDiagram\n") == "# Shop ERD\n\n```mermaid\nerDiagram\n```\n");
+
+    // Laid out: authors, then books, then order items, left to right.
+    const core::Drawing erd = core::erdDrawing(schema, "Shop", measured);
+    CHECK(erd.boxes.size() == 3 && erd.lines.size() == 3 && erd.title == "Shop" && erd.titleHeight > 0);
+    CHECK(erd.boxes.at(1).x < erd.boxes.at(0).x && erd.boxes.at(0).x < erd.boxes.at(2).x);
+    CHECK(erd.boxes.at(0).lines.at(2) == "isbn  VARCHAR(13, 0) UK" && erd.boxes.at(0).title == "books");
+    for (std::size_t i = 0; i < erd.boxes.size(); ++i) {
+        CHECK(inside(erd.boxes[i], 0, erd.titleHeight, erd.width, erd.height));
+        for (std::size_t j = i + 1; j < erd.boxes.size(); ++j)
+            CHECK(!overlaps(erd.boxes[i], erd.boxes[j]));
+    }
+    // author_id: from authors.id's row to books.author_id's row.
+    const core::DrawnLine &line = erd.lines.at(0);
+    CHECK(line.label == "author_id" && line.start == core::DrawnLine::End::One && line.end == core::DrawnLine::End::Many);
+    const core::DrawnBox &authors = erd.boxes.at(1), &books = erd.boxes.at(0);
+    CHECK(line.points.front().x == authors.x + authors.width && line.points.back().x == books.x);
+    CHECK(line.points.front().y == authors.y + authors.lineHeight * 1.5);
+    CHECK(line.points.back().y == books.y + books.lineHeight * 2.5);
+    // mentor_id: a loop on the right of authors, inside the drawing.
+    CHECK(erd.lines.at(1).points.at(1).x > authors.x + authors.width && erd.lines.at(1).points.at(1).x < erd.width);
+
+    // The architecture: edges to nodes that are not there are left out.
+    const core::Architecture architecture = core::parseArchitecture(R"({"nodes":[
+        {"id":"browser","label":"Browser","kind":"client","group":"external","technology":""},
+        {"id":"web","label":"Web \"app\"","kind":"frontend","group":"frontend","technology":"React 18"},
+        {"id":"api","label":"API","kind":"service","group":"backend","technology":"Flask"},
+        {"id":"worker","label":"Worker","kind":"service","group":"backend","technology":""},
+        {"id":"db","label":"","kind":"database","group":"backend","technology":"SQLite"},
+        {"id":"mail","label":"Mail","kind":"external","group":"somewhere","technology":""},
+        {"id":"api","label":"Twice","kind":"service","group":"backend","technology":""}],
+        "edges":[{"from":"browser","to":"web","label":"HTTPS"},{"from":"web","to":"api","label":"REST /api"},
+        {"from":"api","to":"db","label":"SQL"},{"from":"api","to":"worker","label":""},
+        {"from":"worker","to":"db","label":"SQL"},{"from":"worker","to":"mail","label":"SMTP"},
+        {"from":"api","to":"nowhere","label":""}]})");
+    CHECK(architecture.nodes.size() == 6 && architecture.edges.size() == 6);
+    CHECK(architecture.nodes.at(4).label == "db" && architecture.nodes.at(5).group == "external");
+    CHECK(core::parseArchitecture(core::architectureText(architecture)) == architecture);
+    CHECK(throws([] { core::parseArchitecture("{}"); }));
+    const std::string flow = core::architectureMermaid(architecture);
+    CHECK(flow.starts_with("flowchart LR\n    subgraph frontend[\"Frontend\"]\n"));
+    CHECK(flow.find("n_web[\"Web #quot;app#quot;<br/><small>React 18</small>\"]") != std::string::npos);
+    CHECK(flow.find("n_db[(\"db<br/><small>SQLite</small>\")]") != std::string::npos);
+    CHECK(flow.find("n_browser([\"Browser\"])") != std::string::npos && flow.find("n_mail{{\"Mail\"}}") != std::string::npos);
+    CHECK(flow.find("    n_web -->|\"REST /api\"| n_api\n") != std::string::npos);
+    CHECK(flow.find("    n_api --> n_worker\n") != std::string::npos);
+
+    const core::Drawing drawing = core::architectureDrawing(architecture, "Shop", measured);
+    CHECK(drawing.boxes.size() == 6 && drawing.lines.size() == 6);
+    CHECK(drawing.groups.size() == 4 && drawing.groups.at(0).title == "Users" && drawing.groups.at(3).title == "External");
+    const std::vector<std::size_t> groupOf{0, 1, 2, 2, 2, 3};
+    for (std::size_t i = 0; i < drawing.boxes.size(); ++i) {
+        const core::DrawnGroup &group = drawing.groups.at(groupOf[i]);
+        CHECK(inside(drawing.boxes[i], group.x, group.y, group.width, group.height));
+        for (std::size_t j = i + 1; j < drawing.boxes.size(); ++j)
+            CHECK(!overlaps(drawing.boxes[i], drawing.boxes[j]));
+    }
+    for (std::size_t i = 0; i + 1 < drawing.groups.size(); ++i)
+        CHECK(drawing.groups[i].x + drawing.groups[i].width < drawing.groups[i + 1].x);
+    // In the backend, the database is to the right of the API and the worker that use it.
+    CHECK(drawing.boxes.at(2).x < drawing.boxes.at(3).x && drawing.boxes.at(3).x < drawing.boxes.at(4).x);
+    // Lines start and end on the boxes' borders.
+    const core::DrawnLine &rest = drawing.lines.at(1);
+    CHECK(rest.points.size() == 2 && rest.end == core::DrawnLine::End::Arrow && rest.label == "REST /api");
+    CHECK(rest.points.at(0).x == drawing.boxes.at(1).x + drawing.boxes.at(1).width);
+    CHECK(rest.points.at(1).x == drawing.boxes.at(2).x);
+    CHECK(drawing.lines.at(5).dashed && !rest.dashed);
+}
+
 int main()
 {
     const fs::path dir = fs::temp_directory_path() / ("dashboard-core-" + std::to_string(GetCurrentProcessId()));
@@ -653,6 +766,7 @@ int main()
     testAgentLog();
     testSchema();
     testOpenApi();
+    testDiagrams();
     retried([&] { fs::remove_all(dir); });
     std::cout << (g_failures ? "FAILED\n" : "All core tests passed\n");
     return g_failures ? 1 : 0;

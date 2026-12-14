@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/Antigravity.h"
 #include "core/BackendDocs.h"
+#include "core/Diagrams.h"
 #include "core/OpenApi.h"
 #include "core/Schema.h"
 #include "core/BenchmarkGenerator.h"
@@ -1464,6 +1465,44 @@ void testBackendDocs(const fs::path &dir)
     CHECK(contains(front.loadInstructions({1, 0, 0}), "- GET /api/books: List the books"));
 }
 
+void testArchitecture(const fs::path &dir)
+{
+    const fs::path parent = dir / "architecture-stack";
+    fs::create_directories(parent);
+    std::string gitProblem;
+    const fs::path root = core::createFullStack(parent, "Shop", gitProblem);
+    const core::Project front(root / "shop-frontend"), back(root / "shop-backend");
+    // The root, found from itself and from both parts.
+    for (const core::Project &project : {core::Project(root), front, back})
+        CHECK(core::fullStackRoot(project) == root);
+    CHECK(!core::fullStackRoot(core::Project(parent)));
+    const fs::path moved = dir / "moved-backend";
+    fs::create_directories(moved / ".ai-dashboard");
+    fs::copy_file(back.settingsFile(), moved / ".ai-dashboard" / "project.json");
+    CHECK(!core::fullStackRoot(core::Project(moved)));
+
+    ScriptedAgent agent;
+    agent.work.push_back([](const core::AgentRequest &) {
+        return std::string(R"({"nodes":[{"id":"web","label":"Web","kind":"frontend","group":"frontend","technology":""},)"
+                           R"({"id":"api","label":"API","kind":"service","group":"backend","technology":"Flask"}],)"
+                           R"("edges":[{"from":"web","to":"api","label":"REST"},{"from":"web","to":"x","label":""}]})");
+    });
+    const core::Architecture architecture = core::ArchitectureReader(agent, root, "m").read({});
+    CHECK(architecture.nodes.size() == 2 && architecture.edges.size() == 1);
+    const core::AgentRequest &asked = agent.requests.at(0);
+    CHECK(asked.folder == root && asked.allowReading && !asked.allowWorking && asked.model == "m");
+    CHECK(contains(asked.prompt, "shop-frontend/") && contains(asked.prompt, "shop-backend/"));
+    agent.work.push_back([](const core::AgentRequest &) { return std::string(R"({"nodes":[],"edges":[]})"); });
+    CHECK(contains(errorOf([&] { core::ArchitectureReader(agent, root).read({}); }), "no components"));
+    CHECK(contains(errorOf([&] { core::ArchitectureReader(agent, back.root()).read({}); }), "not a full stack project"));
+
+    CHECK(!core::loadArchitecture(root));
+    const auto before = std::chrono::system_clock::now() - std::chrono::seconds(2);
+    core::saveArchitecture(root, architecture);
+    const auto saved = core::loadArchitecture(root);
+    CHECK(saved && saved->architecture == architecture && saved->when >= before);
+}
+
 void testRunningTests(const fs::path &dir)
 {
     const fs::path root = dir / L"run \x0645 tests";
@@ -1539,6 +1578,7 @@ int wmain(int, wchar_t **argv)
     testFrontendTemplate(dir);
     testFrontendBuild(dir);
     testBackendDocs(dir);
+    testArchitecture(dir);
     testProcess(fake);
     testSetup(fake, dir);
     testGenerating(fake, dir);
