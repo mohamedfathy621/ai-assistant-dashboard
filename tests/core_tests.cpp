@@ -648,6 +648,32 @@ bool inside(const core::DrawnBox &box, double x, double y, double width, double 
     return box.x >= x && box.y >= y && box.x + box.width <= x + width && box.y + box.height <= y + height;
 }
 
+// True if no line passes through a box, other than at its own two ends'
+// borders, and no two labels meet.
+bool tidy(const core::Drawing &drawing)
+{
+    for (const core::DrawnLine &line : drawing.lines)
+        for (std::size_t i = 1; i < line.points.size(); ++i) {
+            const core::Point a = line.points[i - 1], b = line.points[i];
+            for (int step = 0; step <= 100; ++step) {
+                const double x = a.x + (b.x - a.x) * step / 100, y = a.y + (b.y - a.y) * step / 100;
+                for (const core::DrawnBox &box : drawing.boxes)
+                    if (x > box.x + 1 && x < box.x + box.width - 1 && y > box.y + 1 && y < box.y + box.height - 1)
+                        return false;
+            }
+        }
+    for (std::size_t i = 0; i < drawing.lines.size(); ++i)
+        for (std::size_t j = i + 1; j < drawing.lines.size(); ++j) {
+            const core::DrawnLine &a = drawing.lines[i], &b = drawing.lines[j];
+            if (a.label.empty() || b.label.empty())
+                continue;
+            const double aw = 8.0 * a.label.size() + 8, bw = 8.0 * b.label.size() + 8;
+            if (std::abs(a.labelAt.x - b.labelAt.x) < (aw + bw) / 2 && std::abs(a.labelAt.y - b.labelAt.y) < 18)
+                return false;
+        }
+    return true;
+}
+
 // Every character 8 pixels wide, bold ones 9, and 16 high.
 core::Size measured(const std::string &text, bool bold)
 {
@@ -702,6 +728,30 @@ void testDiagrams()
     CHECK(line.points.back().y == books.y + books.lineHeight * 2.5);
     // mentor_id: a loop on the right of authors, inside the drawing.
     CHECK(erd.lines.at(1).points.at(1).x > authors.x + authors.width && erd.lines.at(1).points.at(1).x < erd.width);
+    CHECK(tidy(erd));
+
+    // A table goes next to the tables that reference it, and lines that share
+    // a gap each have a lane of their own.
+    const core::DbSchema shop = core::parseSchema(R"j({"database":"SQLite","tables":[
+        {"name":"authors","columns":[{"name":"id","type":"INTEGER","primaryKey":true}]},
+        {"name":"books","columns":[{"name":"id","type":"INTEGER","primaryKey":true},
+            {"name":"author_id","type":"INTEGER","references":{"table":"authors","column":"id"}}]},
+        {"name":"customers","columns":[{"name":"id","type":"INTEGER","primaryKey":true}]},
+        {"name":"orders","columns":[{"name":"id","type":"INTEGER","primaryKey":true},
+            {"name":"customer_id","type":"INTEGER","references":{"table":"customers","column":"id"}},
+            {"name":"book_id","type":"INTEGER","references":{"table":"books","column":"id"}}]},
+        {"name":"reviews","columns":[{"name":"author_id","type":"INTEGER","references":{"table":"authors","column":"id"}},
+            {"name":"order_id","type":"INTEGER","references":{"table":"orders","column":"id"}}]}]})j");
+    const core::Drawing shopErd = core::erdDrawing(shop, "Shop", measured);
+    CHECK(shopErd.boxes.at(2).x == shopErd.boxes.at(1).x); // customers in the column before orders, with books
+    CHECK(shopErd.lines.size() == 5 && tidy(shopErd));
+    // reviews.author_id crosses two columns, so it goes around under them.
+    const core::DrawnLine &around = shopErd.lines.at(3);
+    CHECK(around.label == "author_id" && around.points.size() == 6);
+    CHECK(around.points.at(2).y > shopErd.boxes.at(1).y + shopErd.boxes.at(1).height);
+    CHECK(around.points.at(2).y < shopErd.height);
+    for (std::size_t i = 0; i < shopErd.boxes.size(); ++i)
+        CHECK(inside(shopErd.boxes[i], 0, shopErd.titleHeight, shopErd.width, shopErd.height));
 
     // The architecture: edges to nodes that are not there are left out.
     const core::Architecture architecture = core::parseArchitecture(R"({"nodes":[
@@ -748,6 +798,20 @@ void testDiagrams()
     CHECK(rest.points.at(0).x == drawing.boxes.at(1).x + drawing.boxes.at(1).width);
     CHECK(rest.points.at(1).x == drawing.boxes.at(2).x);
     CHECK(drawing.lines.at(5).dashed && !rest.dashed);
+    CHECK(tidy(drawing));
+
+    // A line that would cross another box goes around under it.
+    const core::Architecture past = core::parseArchitecture(R"({"nodes":[
+        {"id":"api","label":"API","kind":"service","group":"backend","technology":""},
+        {"id":"db","label":"DB","kind":"database","group":"backend","technology":""},
+        {"id":"mail","label":"Mail","kind":"external","group":"external","technology":""}],
+        "edges":[{"from":"api","to":"db","label":"SQL"},{"from":"api","to":"mail","label":"order emails"}]})");
+    const core::Drawing pastDrawing = core::architectureDrawing(past, "Shop", measured);
+    CHECK(tidy(pastDrawing) && pastDrawing.lines.at(1).points.size() == 4);
+    const double channel = pastDrawing.lines.at(1).points.at(1).y;
+    CHECK(channel > pastDrawing.boxes.at(1).y + pastDrawing.boxes.at(1).height && channel < pastDrawing.height);
+    for (const core::DrawnGroup &group : pastDrawing.groups)
+        CHECK(group.y + group.height > channel);
 }
 
 int main()
