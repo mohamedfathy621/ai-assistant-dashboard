@@ -1,7 +1,31 @@
 # AI Assistant Dashboard
 
-A Windows desktop app for giving instructions to AI agents across several projects.
+A Windows desktop app that has AI coding agents build software in small, checked
+steps. Each project has versions. A version has instructions, and benchmarks with success
+metrics. An agent plans the work, writes tests for the metrics and implements it, one
+benchmark at a time, with a git commit for each. You review every step and mark the
+version done.
+
+The process lives in the app and in plain files in each project, not in any one agent:
+Claude Code and Google Antigravity are supported today, and more can be added. Full
+stack projects get a linked frontend and backend, with the backend's database schema and
+API documents kept for each version.
+
+![The main window, with a backend's version, its instructions and benchmarks](docs/images/main-window.png)
+
 The roadmap is in [ROADMAP.md](ROADMAP.md).
+
+## Download
+
+Windows 10 or 11, 64-bit. Download the zip from
+[Releases](https://github.com/mohamedfathy621/ai-assistant-dashboard/releases), unzip it
+and run `AiAssistantDashboard.exe`. It is one program with nothing to install.
+
+To use an agent, you also need:
+
+- [Git](https://git-scm.com), for committing each step.
+- [Claude Code](https://claude.com/claude-code) or Google Antigravity, signed in with
+  your own account. The app can run their official installers for you.
 
 ## Features
 
@@ -294,6 +318,17 @@ as a snapshot, and the agent log says why.
   Either diagram is saved as a Markdown file with a Mermaid diagram, which GitHub and VS
   Code show, or as a PNG image that the app draws itself. Both are shown before you save.
 
+<p>
+  <img src="docs/images/schema.png" alt="The schema of a version, and what changed since the one before" width="49%">
+  <img src="docs/images/api-docs.png" alt="The endpoints of a version's OpenAPI document" width="49%">
+</p>
+
+An ERD and an architecture diagram, as the app saves them:
+
+![An ERD with four tables](docs/images/erd.png)
+
+![An architecture diagram: browser, storefront, API, database and an email service](docs/images/architecture.png)
+
 ## Version control
 
 **Commit with git**, next to the version list, turns version control on for the project;
@@ -344,9 +379,21 @@ are set in `CMakePresets.json`; change them there if yours are different.
 
 The app is built as `build/release/AiAssistantDashboard.exe`.
 
+## How it is built
+
+The app is built version by version from [ROADMAP.md](ROADMAP.md), with Claude Code
+writing the code. Each version's requirements, benchmarks and steps are agreed before
+any code is written, each step is committed once its tests pass, and each version ends
+with a report against its benchmarks: the same process the app gives other projects.
+
 ## Code
 
 - `src/core`: project data and file handling, with no dependency on the UI
 - `src/ui`: windows and controls
 - `tests`: tests for both, using fake agents that need no account
 - `third_party/nlohmann`: JSON for Modern C++ 3.12.0 (MIT licence)
+- `docs/images`: the screenshots in this file
+
+## License
+
+[MIT](LICENSE)

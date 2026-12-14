@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(AiAssistantDashboard VERSION 1.0.0 LANGUAGES C CXX RC)
+project(AiAssistantDashboard VERSION 1.3.0 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
